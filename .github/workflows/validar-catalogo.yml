@@ -23,16 +23,20 @@ jobs:
       - name: Conferir servidor standalone e rotas protegidas
         run: |
           docker run -d --rm --name nexora-candidate -p 127.0.0.1:3107:3000 -e DATABASE_URL=postgres://dummy:dummy@127.0.0.1:1/nexora_build_local -e AUTH_SECRET=LOCAL-CI-FAKE-SECRET-NO-PRODUCTION-ACCESS -e N8N_CATALOG_TOKEN=LOCAL-CI-READ-TOKEN nexora-candidate
-          curl --retry 15 --retry-connrefused --retry-delay 2 --fail --silent http://127.0.0.1:3107/admin > /tmp/admin.html
+          curl --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3107/admin > /tmp/admin.html
           grep -q 'Painel Nexora' /tmp/admin.html
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:3107/api/n8n/commercial)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3107/api/n8n/catalog-context?slug=teste')" = 401
       - name: Salvar lockfile validado
+        if: always() && hashFiles('package-lock.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: nexora-candidate-lockfile
           path: package-lock.json
           retention-days: 7
+      - name: Exibir diagnóstico do servidor em caso de falha
+        if: failure()
+        run: docker logs nexora-candidate || true
       - name: Encerrar servidor de teste
         if: always()
         run: docker stop nexora-candidate || true
