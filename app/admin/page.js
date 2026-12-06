@@ -75,10 +75,10 @@ const estadosBrasil = [
   'TO'
 ];
 
-function getCompanyDraft(searchParams) {
+async function getCompanyDraft(searchParams) {
   if (!searchParams?.erro) return {};
 
-  const valor = cookies().get('nexora_company_draft')?.value;
+  const valor = (await cookies()).get('nexora_company_draft')?.value;
 
   if (!valor) return {};
 
@@ -742,6 +742,7 @@ function EmpresaBloqueada({ empresa }) {
 }
 
 export default async function AdminPage({ searchParams }) {
+  searchParams = await searchParams;
   const user = await getCurrentUser();
   const erro = searchParams?.erro === 'login';
   const limite = searchParams?.erro === 'limite';
@@ -784,7 +785,7 @@ export default async function AdminPage({ searchParams }) {
   const horariosFuncionamento = getHorariosFuncionamento(empresa.horario_funcionamento);
   const opcoesPedido = getOpcoesPedido(empresa.opcoes_pedido);
   const menuAutomacao = getMenuAutomacao(empresa.n8n_menu);
-  const companyDraft = getCompanyDraft(searchParams);
+  const companyDraft = await getCompanyDraft(searchParams);
   const painelAtivo = String(searchParams?.painel || '');
   const painelInicialAberto = !painelAtivo;
   const painelPedidosAberto = painelAtivo === 'pedidos';
@@ -897,6 +898,8 @@ export default async function AdminPage({ searchParams }) {
             </span>
             <em>{totalPedidosEmAndamento}</em>
           </a>
+
+          <a className="admin-menu-card" href={`/admin/orcamentos?slug=${empresa.slug}`}><span className="menu-icon">OR</span><span className="menu-copy"><strong>Orçamentos e atendimento</strong><small>Acompanhe retornos e registre o resultado</small></span></a>
 
           <a className="admin-menu-card" href={`/admin?slug=${empresa.slug}&painel=itens#itens`}>
             <span className="menu-icon">02</span>

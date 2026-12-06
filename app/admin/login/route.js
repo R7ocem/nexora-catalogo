@@ -78,7 +78,7 @@ export async function POST(request) {
   }
 
   tentativasLogin.delete(chave);
-  setAdminSession(user);
+  await setAdminSession(user);
 
   redirect('/admin');
 }

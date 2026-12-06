@@ -1,3 +1,4 @@
+import { registrarOrcamentoSeNecessario } from '../../../../lib/catalogQuote.mjs';
 import crypto from 'crypto';
 import { getPool } from '../../../../lib/db';
 
@@ -13,8 +14,17 @@ function numero(valor) {
   return Number.isFinite(numeroFinal) ? numeroFinal : 0;
 }
 
-function inteiroPositivo(valor) {
-  return Math.max(1, Math.floor(numero(valor)));
+function quantidadePedido(valor) {
+  if (!['number','string'].includes(typeof valor) || !/^\d+$/.test(String(valor).trim())) throw new Error('invalid_quantity');
+  const n=Number(valor);
+  if (!Number.isSafeInteger(n) || n<1 || n>2147483647) throw new Error('invalid_quantity');
+  return n;
+}
+function telefonePedido(valor) {
+  let n=texto(valor).replace(/\D/g,'');
+  if (/^\d{10,11}$/.test(n)) n='55'+n;
+  if (!/^\d{10,15}$/.test(n)) throw new Error('invalid_customer_phone');
+  return n;
 }
 
 function valorJson(valor, fallback) {
@@ -196,6 +206,9 @@ async function itensPedido(client, pedidoId) {
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const companySlug = texto(body.company || body.slug);
+  if (body.company && body.slug && texto(body.company)!==texto(body.slug)) {
+    return Response.json({error:'business_identifier_mismatch',message:'Empresa divergente.'},{status:400});
+  }
   const itensEntrada = Array.isArray(body.items) ? body.items : [];
   const clientOrderKey = texto(body.client_order_key) || crypto.randomUUID();
 
@@ -229,6 +242,7 @@ export async function POST(request) {
       );
     }
 
+    const customerPhone = telefonePedido(body.customer_phone);
     const existente = await client.query(
       `SELECT *
        FROM pedidos
@@ -239,6 +253,7 @@ export async function POST(request) {
     );
 
     if (existente.rows[0]) {
+      if (telefonePedido(existente.rows[0].telefone)!==customerPhone) throw new Error('checkout_key_customer_mismatch');
       const itens = await itensPedido(client, existente.rows[0].pedido_id);
       await client.query('COMMIT');
       return Response.json({
@@ -248,15 +263,23 @@ export async function POST(request) {
       });
     }
 
+    const quote = await registrarOrcamentoSeNecessario(client,{
+      empresa,items:itensEntrada,customerPhone,clientOrderKey,customerName:body.customer_name,observacao:body.observacao
+    },{telefonePedido,quantidadePedido,escolhasValidas,normalizarVariacoes,normalizarCombinacoes,combinacaoSelecionada,variantId});
+    if(quote){
+      await client.query('COMMIT');
+      return Response.json({success:true,kind:'quote',quote},{status:quote.duplicate?200:201});
+    }
     const pedidoId = `CAT-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-    const numeroSequencial = Math.max(Number(empresa.n8n_next_order_number || 77), 77);
+    const numeroSequencial = Number(empresa.n8n_next_order_number);
+    if (!Number.isSafeInteger(numeroSequencial) || numeroSequencial<1 || numeroSequencial>2147483646) throw new Error('invalid_order_number_config');
     const itensCalculados = [];
 
     for (const item of itensEntrada) {
       const produtoId = Number(item.product_id || item.id);
-      const quantidade = inteiroPositivo(item.quantity || item.quantidade);
+      const quantidade = quantidadePedido(item.quantity ?? item.quantidade);
 
-      if (!produtoId) throw new Error('invalid_product');
+      if (!Number.isSafeInteger(produtoId) || produtoId<1) throw new Error('invalid_product');
 
       const produtoResult = await client.query(
         `SELECT *
@@ -302,7 +325,9 @@ export async function POST(request) {
         : Number.isFinite(combinacao?.preco) && combinacao.preco !== null
           ? Number(combinacao.preco)
           : Number(produto.preco || 0);
+      if (!Number.isFinite(precoUnitario) || precoUnitario<0 || (produto.tipo_preco==='fixo' && precoUnitario<=0)) throw new Error('invalid_product_price');
       const subtotal = precoUnitario * quantidade;
+      if (!Number.isFinite(subtotal)) throw new Error('invalid_product_price');
       const variacoesAtualizadas = atualizarEstoqueCombinacao(produto, combinacao, quantidade);
 
       if (variacoesAtualizadas) {
@@ -388,10 +413,10 @@ export async function POST(request) {
       [
         pedidoId,
         numeroSequencial,
-        `${texto(body.customer_phone) || 'cliente'}_${empresa.slug}`,
+        `${customerPhone}_${empresa.slug}`,
         empresa.slug,
         texto(body.customer_name) || 'Cliente do catalogo',
-        texto(body.customer_phone),
+        customerPhone,
         subtotalProdutos,
         texto(body.delivery_type),
         texto(body.payment),
@@ -450,6 +475,10 @@ export async function POST(request) {
     await client.query('ROLLBACK').catch(() => {});
 
     const mensagens = {
+      invalid_quantity:'Informe uma quantidade inteira maior que zero.',
+      invalid_customer_phone:'Informe um WhatsApp valido com DDD.',
+      checkout_key_customer_mismatch:'Esta referencia de compra pertence a outro cliente.',
+      invalid_product_price:'Produto sem preco valido. Consulte a loja.',
       invalid_product: 'Produto invalido.',
       product_unavailable: 'Um item do pedido nao esta disponivel.',
       missing_variation: 'Escolha todas as opcoes do produto.',
@@ -459,10 +488,10 @@ export async function POST(request) {
 
     return Response.json(
       {
-        error: error.message || 'order_failed',
+        error: Object.prototype.hasOwnProperty.call(mensagens,error.message) ? error.message : 'order_failed',
         message: mensagens[error.message] || 'Nao foi possivel criar o pedido agora. Tente novamente.'
       },
-      { status: 400 }
+      { status: error.message==='checkout_key_customer_mismatch' ? 409 : Object.prototype.hasOwnProperty.call(mensagens,error.message) ? 400 : 500 }
     );
   } finally {
     client.release();
@@ -504,3 +533,4 @@ export async function GET(request) {
     client.release();
   }
 }
+

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { money } from '../../../lib/format';
+import { urlPedidoConfirmado, urlOrcamentoSolicitado } from '../../../lib/pedidoWhatsApp.mjs';
+import { opcaoTemEstoque, selecionarVariacao } from '../../../lib/cartVariants.mjs';
 
 function precoTexto(produto) {
   if (produto.tipo_preco === 'sob_consulta') return 'Consultar valor';
@@ -95,6 +97,10 @@ function produtoControlaEstoque(produto) {
 }
 
 function produtoEsgotado(produto) {
+  if(!produto?.combinacao_escolhida){
+    const combinations=normalizarCombinacoes(produto?.variacoes);
+    if(combinations.length)return combinations.every(c=>c.stock_quantity!==null?c.stock_quantity<=0:produtoControlaEstoque(produto)&&estoqueDisponivel(produto)<=0);
+  }
   return produtoControlaEstoque(produto) && estoqueDisponivel(produto) <= 0;
 }
 
@@ -183,6 +189,7 @@ function produtoComCombinacao(produto, combinacao) {
 
   return {
     ...produto,
+    combinacao_escolhida: true,
     sku_variacao: combinacao.sku || '',
     preco: Number.isFinite(combinacao.preco) ? combinacao.preco : produto.preco,
     stock_quantity: combinacao.stock_quantity !== null ? combinacao.stock_quantity : produto.stock_quantity,
@@ -192,19 +199,7 @@ function produtoComCombinacao(produto, combinacao) {
 
 function opcaoIndisponivel(produto, grupoNome, opcao, escolhasAtuais) {
   const combinacoes = normalizarCombinacoes(produto?.variacoes);
-  if (combinacoes.length === 0) return false;
-
-  const escolhas = {
-    ...escolhasAtuais,
-    [grupoNome]: opcao
-  };
-
-  const candidatas = combinacoes.filter((combinacao) => combinacaoCorresponde(combinacao, escolhas, false));
-  if (candidatas.length === 0) return false;
-
-  return candidatas.every((combinacao) =>
-    combinacao.stock_quantity !== null && combinacao.stock_quantity <= 0
-  );
+  return !opcaoTemEstoque(combinacoes,grupoNome,opcao,estoqueDisponivel(produto),produtoControlaEstoque(produto));
 }
 
 function produtoTemVariacoes(produto) {
@@ -439,6 +434,7 @@ function WhatsAppIcon() {
   const [pedidoErro, setPedidoErro] = useState('');
   const [pedidoAviso, setPedidoAviso] = useState('');
   const [pedidoConfirmado, setPedidoConfirmado] = useState(null);
+  const [orcamentoConfirmado, setOrcamentoConfirmado] = useState(null);
   const [whatsappConfirmacaoUrl, setWhatsappConfirmacaoUrl] = useState('');
   const [pedidosCliente, setPedidosCliente] = useState([]);
   const [pedidosAberto, setPedidosAberto] = useState(false);
@@ -452,6 +448,15 @@ function WhatsAppIcon() {
   const buscaRef = useRef(null);
   const resultadosBuscaRef = useRef(null);
   const clientOrderKeyRef = useRef('');
+
+  const sobreposicaoAberta=Boolean(boasVindasAberta||produtoAberto||pedidoAberto||pedidoConfirmado||orcamentoConfirmado||pedidosAberto);
+  useEffect(()=>{
+    if(!sobreposicaoAberta)return;
+    const top=window.scrollY;
+    const previous={position:document.body.style.position,top:document.body.style.top,width:document.body.style.width,overflow:document.body.style.overflow};
+    Object.assign(document.body.style,{position:'fixed',top:`-${top}px`,width:'100%',overflow:'hidden'});
+    return()=>{Object.assign(document.body.style,previous);window.scrollTo({top,behavior:'instant'});};
+  },[sobreposicaoAberta]);
 
   const nomeEmpresa = empresa.titulo_publico || empresa.nome;
   const corPrincipal = empresa.tema_cor || '#0f766e';
@@ -697,7 +702,7 @@ function WhatsAppIcon() {
   }
 
   function adicionar(produto, escolhas = {}, quantidade = 1) {
-    if (produtoEsgotado(produto)) return;
+    if (produtoEsgotado(produto)) return false;
 
     const variacoesProduto = normalizarVariacoes(produto.variacoes);
     const escolhasValidas = variacoesProduto.reduce((acc, grupo) => {
@@ -708,19 +713,24 @@ function WhatsAppIcon() {
       return acc;
     }, {});
     const combinacao = combinacaoSelecionada(produto, escolhasValidas);
+    if(variacoesProduto.some(g=>!escolhasValidas[g.nome])||(normalizarCombinacoes(produto.variacoes).length&&!combinacao)){
+      setAvisoCarrinho('Escolha uma combinacao disponivel.');return false;
+    }
     const produtoFinal = produtoComCombinacao(produto, combinacao);
 
     if (produtoControlaEstoque(produtoFinal) && estoqueDisponivel(produtoFinal) <= 0) {
       setAvisoCarrinho('Esta opcao esta indisponivel no momento. Escolha outra variacao.');
-      return;
+      return false;
     }
 
     const carrinhoKey = chaveCarrinho(produto, escolhasValidas);
     const quantidadeSolicitada = Math.max(1, Math.floor(Number(quantidade) || 1));
     const estoque = estoqueDisponivel(produtoFinal);
-    const quantidadeFinal = produtoControlaEstoque(produtoFinal)
-      ? Math.min(quantidadeSolicitada, estoque)
-      : quantidadeSolicitada;
+    const existenteAtual=carrinho.find(item=>item.carrinho_key===carrinhoKey);
+    if(produtoControlaEstoque(produtoFinal)&&quantidadeSolicitada+(existenteAtual?.quantidade||0)>estoque){
+      setAvisoCarrinho(`Disponiveis apenas ${estoque} unidades desta combinacao, incluindo as que ja estao no carrinho.`);return false;
+    }
+    const quantidadeFinal = quantidadeSolicitada;
 
     if (quantidadeFinal <= 0) return;
 
@@ -755,6 +765,7 @@ function WhatsAppIcon() {
     setPedidoErro('');
     setPedidoAviso('');
     setPedidoEnviado(false);
+    return true;
   }
 
   function alterarQuantidade(carrinhoKey, quantidade) {
@@ -803,10 +814,11 @@ function WhatsAppIcon() {
   const telefoneClienteLimpo = String(telefoneCliente || '').replace(/\D/g, '');
   const precisaTipoEntrega = opcoesPedido.tiposEntrega.length > 0;
   const precisaPagamento = opcoesPedido.pagamentos.length > 0;
+  const carrinhoOrcamento = carrinho.some(item=>item.tipo_preco!=='fixo');
   const pedidoPodeEnviar = carrinho.length > 0
     && telefoneClienteLimpo.length >= 10
-    && (!precisaTipoEntrega || tipoEntrega)
-    && (!precisaPagamento || pagamento);
+    && (carrinhoOrcamento || !precisaTipoEntrega || tipoEntrega)
+    && (carrinhoOrcamento || !precisaPagamento || pagamento);
   const mensagem = encodeURIComponent(montarMensagem(empresa, carrinho, {
     tipoEntrega,
     pagamento,
@@ -875,12 +887,19 @@ function WhatsAppIcon() {
       });
       const dados = await resposta.json().catch(() => ({}));
 
-      if (!resposta.ok || !dados.success || !dados.order) {
+      if (!resposta.ok || !dados.success || (!dados.order && !dados.quote)) {
         throw new Error(dados.message || 'Nao foi possivel criar o pedido agora. Tente novamente.');
       }
 
+      if(dados.quote){
+        const link=urlOrcamentoSolicitado(whatsapp,empresa,dados.quote);
+        setPedidoEnviado(true);setOrcamentoConfirmado(dados.quote);setWhatsappConfirmacaoUrl(link);
+        limparCarrinho();clientOrderKeyRef.current=gerarClientOrderKey();
+        if(!window.open(link,'_blank','noopener,noreferrer'))setPedidoAviso('Solicitacao registrada. Toque em Abrir WhatsApp para continuar com a equipe.');
+        return;
+      }
       const pedidoCriado = dados.order;
-      const whatsappEnvioUrl = whatsappUrl;
+      const whatsappEnvioUrl = urlPedidoConfirmado(whatsapp, empresa, pedidoCriado);
       const pedidosAtualizados = [
         pedidoCriado,
         ...pedidosCliente.filter((pedido) => pedido?.pedido_id !== pedidoCriado.pedido_id)
@@ -1025,7 +1044,7 @@ function WhatsAppIcon() {
   const variacoesProdutoAbertoCompletas = variacoesProdutoAberto.every((grupo) =>
     Boolean(variacoesSelecionadas[grupo.nome])
   );
-  const produtoAbertoEsgotado = produtoAbertoComPrecoEstoque ? produtoEsgotado(produtoAbertoComPrecoEstoque) : false;
+  const produtoAbertoEsgotado = produtoAbertoComPrecoEstoque ? produtoEsgotado(produtoAbertoComPrecoEstoque)||(variacoesProdutoAbertoCompletas&&normalizarCombinacoes(produtoAberto?.variacoes).length>0&&!combinacaoProdutoAberto) : false;
   const estoqueProdutoAberto = produtoAbertoComPrecoEstoque ? estoqueDisponivel(produtoAbertoComPrecoEstoque) : 0;
 
   return (
@@ -1405,6 +1424,8 @@ function WhatsAppIcon() {
 
               {produtoAbertoEsgotado ? (
                 <span className="product-detail-stock out">Produto esgotado no momento</span>
+              ) : normalizarCombinacoes(produtoAberto.variacoes).length > 0 && !variacoesProdutoAbertoCompletas ? (
+                <span className="product-detail-stock">Escolha as opções para consultar preço e disponibilidade</span>
               ) : produtoControlaEstoque(produtoAbertoComPrecoEstoque || produtoAberto) ? (
                 <span className="product-detail-stock">
                   Disponível: {estoqueProdutoAberto} unidade{estoqueProdutoAberto === 1 ? '' : 's'}
@@ -1466,10 +1487,7 @@ function WhatsAppIcon() {
                                 }
 
                                 setAvisoCarrinho('');
-                                setVariacoesSelecionadas((atual) => ({
-                                  ...atual,
-                                  [grupo.nome]: opcao
-                                }));
+                                setVariacoesSelecionadas(atual=>selecionarVariacao(normalizarCombinacoes(produtoAberto.variacoes),atual,grupo.nome,opcao,estoqueDisponivel(produtoAberto),produtoControlaEstoque(produtoAberto)));
                               }}
                             >
                               {opcao}
@@ -1488,8 +1506,9 @@ function WhatsAppIcon() {
                 type="button"
                 disabled={produtoAbertoEsgotado || (variacoesProdutoAberto.length > 0 && !variacoesProdutoAbertoCompletas)}
                 onClick={() => {
-                  adicionar(produtoAberto, variacoesSelecionadas, quantidadeProdutoAberto);
-                  if (!produtoAbertoEsgotado) setProdutoAberto(null);
+                  if(adicionar(produtoAberto,variacoesSelecionadas,quantidadeProdutoAberto)){
+                    setProdutoAberto(null);setPedidoAberto(true);
+                  }
                 }}
               >
                 {produtoAbertoEsgotado
@@ -1512,7 +1531,7 @@ function WhatsAppIcon() {
               </span>
 
               <div>
-                <h2>Seu pedido</h2>
+                <h2>{carrinhoOrcamento?'Solicitar orcamento':'Seu pedido'}</h2>
                 <p>{quantidadeItens} item{quantidadeItens === 1 ? '' : 's'} na sacola</p>
               </div>
 
@@ -1526,10 +1545,12 @@ function WhatsAppIcon() {
             ) : (
               <>
                 <div className="order-total-card">
-                  <span>Total aproximado</span>
+                  <span>{carrinhoOrcamento?'Valor minimo informado':'Total dos produtos'}</span>
                   <strong>{total > 0 ? money(total) : 'Consultar valor'}</strong>
                 </div>
 
+                <button className="secondary-button" type="button" onClick={()=>setPedidoAberto(false)}>Continuar comprando</button>
+                {carrinhoOrcamento?<p className="muted">Valor final e disponibilidade serao confirmados pela equipe. Esta solicitacao nao confirma uma compra.</p>:null}
                 <div className="cart-items order-cart-items">
                   {carrinho.map((item) => (
                     <div key={item.carrinho_key} className="cart-item">
@@ -1601,7 +1622,7 @@ function WhatsAppIcon() {
                   </div>
                 ) : null}
 
-                {opcoesPedido.pagamentos.length > 0 ? (
+                {!carrinhoOrcamento && opcoesPedido.pagamentos.length > 0 ? (
                   <div className="order-choice-group">
                     <strong>Forma de Pagamento?</strong>
                     <div className="choice-buttons">
@@ -1638,16 +1659,30 @@ function WhatsAppIcon() {
                     <WhatsAppIcon />
                   </span>
                   {pedidoSalvando
-                    ? 'Criando pedido...'
+                    ? carrinhoOrcamento?'Registrando solicitacao...':'Criando pedido...'
                     : pedidoEnviado
                       ? 'Pedido enviado'
-                      : telefoneClienteLimpo.length < 10 ? 'Informe o WhatsApp' : 'Enviar pelo WhatsApp'}
+                      : telefoneClienteLimpo.length < 10 ? 'Informe o WhatsApp' : carrinhoOrcamento?'Solicitar orcamento':'Enviar pelo WhatsApp'}
                 </button>
               </>
             )}
           </aside>
         </div>
       ) : null}
+
+      {orcamentoConfirmado?(
+        <div className="order-overlay" onClick={()=>setOrcamentoConfirmado(null)}>
+          <aside className="order-drawer order-confirmation" role="dialog" aria-modal="true" aria-label="Solicitacao de orcamento registrada" onClick={event=>event.stopPropagation()}>
+            <div className="order-drawer-header"><div><h2>Orcamento solicitado</h2><p>Sua solicitacao foi registrada. Nossa equipe retornara pelo WhatsApp.</p></div><button type="button" onClick={()=>setOrcamentoConfirmado(null)}>×</button></div>
+            <div className="order-total-card"><span>{orcamentoConfirmado.minimo_parcial?'Minimo parcial dos itens com valor':'Valor minimo informado'}</span><strong>{orcamentoConfirmado.valor_minimo===null?'A definir com a equipe':money(orcamentoConfirmado.valor_minimo)}</strong></div>
+            <p>O valor final ainda sera definido pela equipe. Nao houve confirmacao de compra nem reserva de estoque.</p>
+            <small>{orcamentoConfirmado.referencia}</small>
+            {whatsappConfirmacaoUrl?<a className="primary-button order-confirmation-link" href={whatsappConfirmacaoUrl} target="_blank" rel="noreferrer">Abrir WhatsApp</a>:null}
+            <button className="secondary-button" type="button" onClick={()=>setOrcamentoConfirmado(null)}>Continuar comprando</button>
+            {pedidoAviso?<p className="order-info-message">{pedidoAviso}</p>:null}
+          </aside>
+        </div>
+      ):null}
 
       {pedidoConfirmado ? (
         <div className="order-overlay" onClick={() => setPedidoConfirmado(null)}>
@@ -1767,3 +1802,4 @@ function WhatsAppIcon() {
     </div>
   );
 }
+

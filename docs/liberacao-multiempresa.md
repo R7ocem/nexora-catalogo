@@ -1,0 +1,35 @@
+# Candidato Savore e Viva Festas
+
+Este candidato ainda exige homologação integrada e migrações antes da produção.
+
+## Comportamento
+
+- Slug, empresa e instância precisam identificar a mesma empresa. Identificadores conflitantes ou ambíguos são recusados.
+- Checkout usa produtos, preços, variações, estoque e numeração da empresa selecionada. Uma chave já usada por outro cliente não expõe o pedido dele.
+- Qualquer item sem preço fixo transforma o carrinho em solicitação de orçamento. O mínimo é calculado pelo servidor, pode ser parcial e não confirma venda nem reserva estoque.
+- Cada combinação de produto, número, cor e tamanho ocupa uma linha própria, com preço e saldo próprios. Continuar comprando restaura a posição anterior do catálogo.
+- O painel de Orçamentos mostra as solicitações e registra atendimento, encerramento sem venda e recebimento informado pela loja. Um recebimento informado não equivale a conciliação bancária automática.
+
+## Atendimento e mensagens
+
+Migrações `019_catalog_quote_checkout.sql` e `020_quote_attendance_outbox.sql` devem ser aplicadas nessa ordem, após backup e conferência do banco. Elas não enviam WhatsApp. As tabelas base da migração 016 já precisam existir; não reaplicar atualizações antigas de numeração sobre empresas em operação.
+
+Novos orçamentos geram uma confirmação ao cliente e um aviso para a loja na fila durável. O envio começa desabilitado por empresa (`nexora_commercial_settings.sends_enabled=false`). Os parâmetros definidos são lembretes da loja a cada 5 minutos até o primeiro atendimento, silêncio do bot por 120 minutos após cada resposta humana e uma recuperação 24 horas depois do registro explícito de encerramento sem venda.
+
+O endpoint `POST /api/n8n/commercial` exige uma credencial de escrita separada, no header `x-nexora-commercial-secret`, comparada com `NEXORA_COMMERCIAL_WEBHOOK_SECRET` (mínimo 32 caracteres). O token de leitura do catálogo não o autoriza.
+
+- Evento Evolution autenticado `messages.upsert`: resolve a empresa pela instância cadastrada e observa somente mensagens pessoais `fromMe=true`. Grupos e LIDs sem PN alternativo associado no evento são ignorados. MIDs automáticos registrados na outbox não iniciam atendimento humano. Saída de origem incerta pausa o bot e exige revisão.
+- `{ "action": "policy", "instance": "instancia_cadastrada", "customer_phone": "telefone" }`: consultar antes de qualquer resposta automática. Respeitar `bot_enabled=false`. O fim do silêncio não classifica a negociação como perdida.
+- `{ "action": "tick" }`: chamar pelo agendador a cada minuto. Somente empresas explicitamente habilitadas são processadas; os lembretes continuam respeitando o intervalo de cinco minutos.
+
+O dispatcher usa `EVOLUTION_API_URL` e `EVOLUTION_API_KEY` do servidor e a instância da empresa no banco. Reserva a mensagem em transação antes do HTTP, confere conexão e revalida atendimento antes do POST. Aceite exige MID, `fromMe` e destinatário corretos. Timeout, queda do worker ou confirmação incerta ficam em `REVIEW`, sem retry automático. `ACCEPTED` significa aceite pela API; a entrega precisa de ACK ou confirmação do destinatário.
+
+Todas as outras saídas automáticas do sistema precisam integrar o mesmo registro de MIDs e consultar a política humana. O export legado de recuperação de carrinho não deve ser ativado em paralelo, pois não possui essas proteções. Ainda falta ligar e validar este adaptador no receptor comum do n8n; a implementação do endpoint, isoladamente, não substitui essa validação.
+
+## Verificação e implantação
+
+`npm test` usa um PostgreSQL embarcado com dados fictícios e HTTP injetado. Não acessa banco de produção nem envia mensagens reais. O workflow do GitHub compila e inicia a imagem Linux com banco fictício inacessível, verificando login e recusa de rotas sem credencial. Ele também disponibiliza o lockfile gerado para incorporar ao commit antes da implantação.
+
+A base Next.js 14.2.23 foi substituída no candidato por Next.js 16.5.0 e React 19.3.1; cookies, parâmetros e sessões usam as APIs assíncronas. Referências oficiais: [boletim que inclui toda a linha 14](https://vercel.com/changelog/next-js-may-2026-security-release), [Next.js 16.5.0](https://github.com/vercel/next.js/releases/tag/v16.5.0), [React 19.3.1](https://github.com/react/react/releases/tag/v19.3.1).
+
+Antes de liberar: concluir build Linux, incorporar o lockfile validado, testar o painel e checkout no navegador em clone, ligar o receptor n8n comum sem recriar pedidos do checkout, validar as duas empresas com seus dispositivos e operadores, conferir backup externo e restauração, e preparar troca de versão com rollback. Habilitar envios somente depois da conferência concreta dos destinatários, instâncias e textos.

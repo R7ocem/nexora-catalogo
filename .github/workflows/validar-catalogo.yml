@@ -1,0 +1,38 @@
+name: Validar catalogo multiempresa
+on:
+  push:
+    branches: [codex/multiempresas-20261206-mxbtj2u4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - name: Resolver dependencias com lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+      - name: Testar e compilar imagem Linux
+        run: docker build --progress=plain -t nexora-candidate .
+      - name: Conferir servidor standalone e rotas protegidas
+        run: |
+          docker run -d --rm --name nexora-candidate -p 127.0.0.1:3107:3000 -e DATABASE_URL=postgres://dummy:dummy@127.0.0.1:1/nexora_build_local -e AUTH_SECRET=LOCAL-CI-FAKE-SECRET-NO-PRODUCTION-ACCESS -e N8N_CATALOG_TOKEN=LOCAL-CI-READ-TOKEN nexora-candidate
+          curl --retry 15 --retry-connrefused --retry-delay 2 --fail --silent http://127.0.0.1:3107/admin > /tmp/admin.html
+          grep -q 'Painel Nexora' /tmp/admin.html
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:3107/api/n8n/commercial)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3107/api/n8n/catalog-context?slug=teste')" = 401
+      - name: Salvar lockfile validado
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-candidate-lockfile
+          path: package-lock.json
+          retention-days: 7
+      - name: Encerrar servidor de teste
+        if: always()
+        run: docker stop nexora-candidate || true

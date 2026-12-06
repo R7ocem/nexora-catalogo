@@ -1,3 +1,4 @@
+import { resolverEmpresa, normalizarIdentidade } from '../../../../lib/tenantIdentity.mjs';
 import { query } from '../../../../lib/db';
 import { caminhoCatalogo } from '../../../../lib/catalog';
 
@@ -106,9 +107,14 @@ export async function GET(request) {
   }
 
   const url = new URL(request.url);
-  const slug = normalizarIdentificador(url.searchParams.get('slug'));
-  const company = normalizarIdentificador(url.searchParams.get('company'));
-  const instance = normalizarIdentificador(url.searchParams.get('instance'));
+  let slug, company, instance;
+  try {
+    slug = normalizarIdentidade(url.searchParams.get('slug'));
+    company = normalizarIdentidade(url.searchParams.get('company'));
+    instance = normalizarIdentidade(url.searchParams.get('instance'));
+  } catch {
+    return Response.json({ error: 'invalid_business_identifier' }, { status: 400 });
+  }
   const identificadores = Array.from(new Set([slug, company, instance].filter(Boolean)));
   const identificadoresFlexiveis = Array.from(new Set(
     identificadores.map(normalizarIdentificadorFlexivel).filter(Boolean)
@@ -162,11 +168,13 @@ export async function GET(request) {
          ) THEN 4
          ELSE 5
        END
-     LIMIT 1`,
+     `,
     [identificadores, slug, instance, company, identificadoresFlexiveis]
   );
 
-  const empresa = empresas.rows[0];
+  const resolucao = resolverEmpresa(empresas.rows, { slug, company, instance });
+  if (!resolucao.ok) return Response.json({ error: resolucao.error }, { status: resolucao.status });
+  const empresa = resolucao.empresa;
 
   if (!empresa) {
     return Response.json(
@@ -374,3 +382,4 @@ export async function GET(request) {
     )
   });
 }
+

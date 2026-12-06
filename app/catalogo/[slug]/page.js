@@ -143,7 +143,7 @@ async function getCatalogo(slug) {
 }
 
 export async function generateMetadata({ params }) {
-  const { empresa } = await getCatalogo(params.slug);
+  const { empresa } = await getCatalogo((await params).slug);
 
   return {
     title: empresa?.nome || 'Catálogo',
@@ -154,7 +154,7 @@ export async function generateMetadata({ params }) {
 }
 
 export default async function CatalogoPage({ params }) {
-  const { empresa, bloqueado, categorias, produtos } = await getCatalogo(params.slug);
+  const { empresa, bloqueado, categorias, produtos } = await getCatalogo((await params).slug);
 
   if (!empresa) {
     return (
