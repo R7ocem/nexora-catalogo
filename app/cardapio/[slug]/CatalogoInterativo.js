@@ -1778,7 +1778,7 @@ function WhatsAppIcon() {
           type="button"
           onClick={() => setPedidoAberto(true)}
         >
-          Enviar pedido - {money(total)}
+          {carrinhoOrcamento?'Solicitar orçamento — mínimo':'Enviar pedido —'} {money(total)}
         </button>
       ) : null}
 
