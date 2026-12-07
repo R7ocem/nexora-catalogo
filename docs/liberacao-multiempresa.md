@@ -28,8 +28,8 @@ Todas as outras saídas automáticas do sistema precisam integrar o mesmo regist
 
 ## Verificação e implantação
 
-`npm test` usa um PostgreSQL embarcado com dados fictícios e HTTP injetado. Não acessa banco de produção nem envia mensagens reais. O workflow do GitHub compila e inicia a imagem Linux com banco fictício inacessível, verificando login e recusa de rotas sem credencial. Ele também disponibiliza o lockfile gerado para incorporar ao commit antes da implantação.
+`npm test` usa um PostgreSQL embarcado com dados fictícios e HTTP injetado. Não acessa banco de produção nem envia mensagens reais. O workflow do GitHub compila e inicia a imagem Linux com banco fictício inacessível, verificando login e recusa de rotas sem credencial. O lockfile validado foi incorporado ao commit e a imagem base Node24 foi fixada por digest; a instalação usa `npm ci`.
 
 A base Next.js 14.2.23 foi substituída no candidato por Next.js 16.5.0 e React 19.3.1; cookies, parâmetros e sessões usam as APIs assíncronas. Referências oficiais: [boletim que inclui toda a linha 14](https://vercel.com/changelog/next-js-may-2026-security-release), [Next.js 16.5.0](https://github.com/vercel/next.js/releases/tag/v16.5.0), [React 19.3.1](https://github.com/react/react/releases/tag/v19.3.1).
 
-Antes de liberar: concluir build Linux, incorporar o lockfile validado, testar o painel e checkout no navegador em clone, ligar o receptor n8n comum sem recriar pedidos do checkout, validar as duas empresas com seus dispositivos e operadores, conferir backup externo e restauração, e preparar troca de versão com rollback. Habilitar envios somente depois da conferência concreta dos destinatários, instâncias e textos.
+Antes de liberar: conferir o build Linux do commit exato, testar o painel e checkout no navegador em clone, ligar o receptor n8n comum sem recriar pedidos do checkout, validar as duas empresas com seus dispositivos e operadores, conferir backup externo e restauração, e preparar troca de versão com rollback. Habilitar envios somente depois da conferência concreta dos destinatários, instâncias e textos.
