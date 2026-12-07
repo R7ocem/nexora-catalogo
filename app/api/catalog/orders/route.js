@@ -1,4 +1,5 @@
 import { registrarOrcamentoSeNecessario } from '../../../../lib/catalogQuote.mjs';
+import { clienteHomologacaoPermitido } from '../../../../lib/homologacaoRuntime.mjs';
 import crypto from 'crypto';
 import { getPool } from '../../../../lib/db';
 
@@ -243,6 +244,7 @@ export async function POST(request) {
     }
 
     const customerPhone = telefonePedido(body.customer_phone);
+    if (!clienteHomologacaoPermitido(customerPhone)) throw Error('invalid_customer_phone');
     const existente = await client.query(
       `SELECT *
        FROM pedidos

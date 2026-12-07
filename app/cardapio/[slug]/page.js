@@ -1,4 +1,5 @@
 import CatalogoInterativo from './CatalogoInterativo';
+import { empresaHomologacao } from '../../../lib/homologacaoRuntime.mjs';
 import { query } from '../../../lib/db';
 import { rotuloCatalogo } from '../../../lib/catalog';
 
@@ -39,7 +40,7 @@ async function getCardapio(slug) {
   [slug]
 );    
 
-  const empresa = empresas.rows[0];
+  const empresa = empresaHomologacao(empresas.rows[0]);
 
   if (!empresa || empresa.ativo !== true) {
     return { empresa: null, categorias: [], produtos: [] };

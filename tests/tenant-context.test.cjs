@@ -1,13 +1,14 @@
 const fs=require('node:fs'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url');
 const {PGlite}=require('@electric-sql/pglite');
 (async()=>{const db=new PGlite();const checks=[];try{
+ const homoRuntime=await import(require('node:url').pathToFileURL(require('node:path').resolve('lib/homologacaoRuntime.mjs')));
  const identity=await import(pathToFileURL(require('node:path').resolve('lib/tenantIdentity.mjs')));
  for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8'));
  await db.exec('TRUNCATE catalogo_empresas CASCADE;');
  await db.exec("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,n8n_pix_key,n8n_next_order_number) VALUES(1,'Savore','savore','savoregourmet','PIX-SAVORE-TESTE',113),(2,'Viva Festas','viva-festas','vivafestas','PIX-VIVA-TESTE',80);");
  await db.exec("INSERT INTO catalogo_categorias(id,empresa_id,nome) VALUES(1,1,'Comidas'),(2,2,'Festas');INSERT INTO catalogo_produtos(empresa_id,categoria_id,codigo,nome,preco,stock_quantity) VALUES(1,1,'IGUAL','Brownie',12,9),(2,2,'IGUAL','Decoracao',200,4);");
  process.env.N8N_CATALOG_TOKEN='SEGREDO-LOCAL';
- const compile=file=>{let code=fs.readFileSync(file,'utf8').replace(/^import .+;\r?\n/gm,'').replace(/^export const .+;\r?\n/gm,'').replace('export async function GET','async function GET');return new Function('query','caminhoCatalogo','resolverEmpresa','normalizarIdentidade',code+'\nreturn GET;')((sql,args)=>db.query(sql,args),e=>'/'+e.slug,identity.resolverEmpresa,identity.normalizarIdentidade);};
+ const compile=file=>{let code=fs.readFileSync(file,'utf8').replace(/^import .+;\r?\n/gm,'').replace(/^export const .+;\r?\n/gm,'').replace('export async function GET','async function GET');return new Function('query','caminhoCatalogo','resolverEmpresa','normalizarIdentidade','empresaHomologacao',code+'\nreturn GET;')((sql,args)=>db.query(sql,args),e=>'/'+e.slug,identity.resolverEmpresa,identity.normalizarIdentidade,homoRuntime.empresaHomologacao);};
  const fixed=compile('app/api/n8n/catalog-context/route.js');
  const request=(qs,auth=true)=>new Request('https://catalogo.example/api/n8n/catalog-context?'+qs,{headers:auth?{authorization:'Bearer SEGREDO-LOCAL'}:{}});
  const check=async(name,qs,status,slug)=>{const r=await fixed(request(qs));assert.equal(r.status,status,name);const body=await r.json();if(slug){assert.equal(body.business.slug,slug);assert.equal(body.products.length,1);assert.equal(body.products[0].code,'IGUAL');assert.equal(body.products[0].name,slug==='savore'?'Brownie':'Decoracao');assert.equal(body.automation.pix.key,slug==='savore'?'PIX-SAVORE-TESTE':'PIX-VIVA-TESTE');}else{assert(!body.business&&!body.products&&!body.automation);}checks.push({caso:name,passou:true});};

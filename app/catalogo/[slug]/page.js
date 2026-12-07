@@ -1,5 +1,6 @@
 import CatalogoInterativo from '../../cardapio/[slug]/CatalogoInterativo';
 import { query } from '../../../lib/db';
+import { empresaHomologacao } from '../../../lib/homologacaoRuntime.mjs';
 import { rotuloCatalogo } from '../../../lib/catalog';
 
 async function getCatalogo(slug) {
@@ -39,7 +40,7 @@ async function getCatalogo(slug) {
     [slug]
   );
 
-  const empresa = empresas.rows[0];
+  const empresa = empresaHomologacao(empresas.rows[0]);
 
   if (!empresa || empresa.ativo !== true) {
     return { empresa: null, categorias: [], produtos: [] };

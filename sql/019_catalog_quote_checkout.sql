@@ -2,7 +2,7 @@
 BEGIN;
 DO $destino$
 BEGIN
- IF current_database() NOT IN ('nexora','nexora_savore_homologacao') THEN RAISE EXCEPTION 'QUOTE_DATABASE_RECUSADO'; END IF;
+ IF current_database() NOT IN ('nexora','nexora_savore_homologacao','nexora_multiempresas_homologacao') THEN RAISE EXCEPTION 'QUOTE_DATABASE_RECUSADO'; END IF;
  IF to_regclass('public.solicitacoes_orcamento') IS NULL THEN RAISE EXCEPTION 'QUOTE_SCHEMA_BASE_AUSENTE'; END IF;
 END $destino$;
 ALTER TABLE solicitacoes_orcamento

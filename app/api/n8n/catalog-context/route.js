@@ -1,4 +1,5 @@
 import { resolverEmpresa, normalizarIdentidade } from '../../../../lib/tenantIdentity.mjs';
+import { empresaHomologacao } from '../../../../lib/homologacaoRuntime.mjs';
 import { query } from '../../../../lib/db';
 import { caminhoCatalogo } from '../../../../lib/catalog';
 
@@ -174,7 +175,7 @@ export async function GET(request) {
 
   const resolucao = resolverEmpresa(empresas.rows, { slug, company, instance });
   if (!resolucao.ok) return Response.json({ error: resolucao.error }, { status: resolucao.status });
-  const empresa = resolucao.empresa;
+  const empresa = empresaHomologacao(resolucao.empresa);
 
   if (!empresa) {
     return Response.json(

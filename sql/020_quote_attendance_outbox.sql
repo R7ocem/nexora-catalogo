@@ -1,7 +1,7 @@
 -- Filas comerciais não enviam mensagens por si mesmas. Habilitar só após teste do dispatcher.
 BEGIN;
 DO $destino$ BEGIN
- IF current_database() NOT IN ('nexora','nexora_savore_homologacao') THEN RAISE EXCEPTION 'COMMERCIAL_DATABASE_RECUSADO'; END IF;
+ IF current_database() NOT IN ('nexora','nexora_savore_homologacao','nexora_multiempresas_homologacao') THEN RAISE EXCEPTION 'COMMERCIAL_DATABASE_RECUSADO'; END IF;
  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='solicitacoes_orcamento' AND column_name='referencia') THEN RAISE EXCEPTION 'COMMERCIAL_QUOTE_MIGRATION_AUSENTE'; END IF;
 END $destino$;
 CREATE TABLE IF NOT EXISTS nexora_commercial_settings (
