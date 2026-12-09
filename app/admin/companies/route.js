@@ -46,8 +46,8 @@ function normalizarInstancia(valor) {
     .replace(/[^a-z0-9_-]/g, '');
 }
 
-function salvarRascunhoEmpresa(dados) {
-  cookies().set('nexora_company_draft', JSON.stringify(dados), {
+async function salvarRascunhoEmpresa(dados) {
+  (await cookies()).set('nexora_company_draft', JSON.stringify(dados), {
     httpOnly: true,
     sameSite: 'lax',
     path: '/admin',
@@ -55,8 +55,8 @@ function salvarRascunhoEmpresa(dados) {
   });
 }
 
-function limparRascunhoEmpresa() {
-  cookies().set('nexora_company_draft', '', {
+async function limparRascunhoEmpresa() {
+  (await cookies()).set('nexora_company_draft', '', {
     httpOnly: true,
     sameSite: 'lax',
     path: '/admin',
@@ -64,8 +64,8 @@ function limparRascunhoEmpresa() {
   });
 }
 
-function redirecionarComErro(erro, dados) {
-  salvarRascunhoEmpresa(dados);
+async function redirecionarComErro(erro, dados) {
+  await salvarRascunhoEmpresa(dados);
   redirect(`/admin?painel=criar-empresa&erro=${erro}#criar-empresa`);
 }
 
@@ -112,19 +112,19 @@ export async function POST(request) {
   };
 
   if (!nome || !slug || !proprietarioNome || !cpfCnpj || !endereco || !cidade || !estado || !usuarioNome || !usuarioEmail || !usuarioSenha) {
-    redirecionarComErro('empresa', rascunho);
+    await redirecionarComErro('empresa', rascunho);
   }
 
   if (!documentoValido(cpfCnpj)) {
-    redirecionarComErro('documento', rascunho);
+    await redirecionarComErro('documento', rascunho);
   }
 
   if (!emailValido(usuarioEmail)) {
-    redirecionarComErro('email_invalido', rascunho);
+    await redirecionarComErro('email_invalido', rascunho);
   }
 
   if (!whatsapp) {
-    redirecionarComErro('whatsapp', rascunho);
+    await redirecionarComErro('whatsapp', rascunho);
   }
 
   const emailExistente = await query(
@@ -133,7 +133,7 @@ export async function POST(request) {
   );
 
   if (emailExistente.rows.length > 0) {
-    redirecionarComErro('email', rascunho);
+    await redirecionarComErro('email', rascunho);
   }
 
   const slugExistente = await query(
@@ -142,7 +142,7 @@ export async function POST(request) {
   );
 
   if (slugExistente.rows.length > 0) {
-    redirecionarComErro('slug', rascunho);
+    await redirecionarComErro('slug', rascunho);
   }
 
   const instanciaExistente = await query(
@@ -154,7 +154,7 @@ export async function POST(request) {
   );
 
   if (instanciaExistente.rows.length > 0) {
-    redirecionarComErro('instancia', rascunho);
+    await redirecionarComErro('instancia', rascunho);
   }
 
   const segmentoFinal = segmentosPermitidos.includes(segmento)
@@ -247,6 +247,6 @@ export async function POST(request) {
     [empresa.id, usuarioNome, usuarioEmail, senhaHash]
   );
 
-  limparRascunhoEmpresa();
+  await limparRascunhoEmpresa();
   redirect(`/admin?slug=${empresa.slug}&painel=empresa#empresa`);
 }

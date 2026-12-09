@@ -6,6 +6,6 @@ export async function POST(request) {
     redirect('/admin');
   }
 
-  clearAdminSession();
+  await clearAdminSession();
   redirect('/admin');
 }

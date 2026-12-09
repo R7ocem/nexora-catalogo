@@ -1,0 +1,69 @@
+name: Validar catalogo multiempresa
+on:
+  push:
+    branches: [codex/multiempresas-20261206-mxbtj2u4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Conferir lockfile versionado
+        run: test -s package-lock.json
+      - name: Testar e compilar imagem Linux
+        run: docker build --progress=plain -t nexora-candidate .
+      - name: Iniciar PostgreSQL descartavel
+        run: |
+          docker network create nexora-ci
+          docker run -d --rm --name nexora-test-db --network nexora-ci -e POSTGRES_USER=nexora_test -e POSTGRES_PASSWORD=CI-FAKE-ONLY -e POSTGRES_DB=nexora_ci postgres:17-alpine
+          for attempt in $(seq 1 30); do
+            if docker exec nexora-test-db pg_isready -U nexora_test -d nexora_ci; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Conferir servidor standalone e rotas protegidas
+        run: |
+          docker run -d --rm --name nexora-candidate --network nexora-ci -p 127.0.0.1:3107:3000 -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_ci -e AUTH_SECRET=LOCAL-CI-FAKE-SECRET-NO-PRODUCTION-ACCESS -e N8N_CATALOG_TOKEN=LOCAL-CI-READ-TOKEN -e NEXORA_COMMERCIAL_WEBHOOK_SECRET=CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000 nexora-candidate
+          curl --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3107/admin > /tmp/admin.html
+          grep -q 'Painel Nexora' /tmp/admin.html
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:3107/api/n8n/commercial)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3107/api/n8n/catalog-context?slug=teste')" = 401
+      - name: Testar HTTP, concorrencia e isolamento entre empresas
+        run: docker run --rm --network nexora-ci -v "$PWD:/fixtures:ro" -e NODE_PATH=/app/node_modules -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_ci -e NEXORA_CI_APP_URL=http://nexora-candidate:3000 -e NEXORA_CI_ISOLATED=true nexora-candidate node /fixtures/tests/http-integration.cjs
+      - name: Compilar e verificar bloqueio da imagem de homologacao
+        run: |
+          docker build --progress=plain -f Dockerfile.homologacao -t nexora-homo .
+          if docker run --rm nexora-homo > /tmp/homo-recusado.log 2>&1; then exit 1; fi
+          grep -q 'HOMO_MODO_INVALIDO' /tmp/homo-recusado.log
+          if docker run --rm -e NEXORA_HOMOLOGACAO=true -e DATABASE_URL=postgres://fake@invalid/nexora nexora-homo > /tmp/homo-recusado.log 2>&1; then exit 1; fi
+          grep -q 'HOMO_DATABASE_RECUSADO' /tmp/homo-recusado.log
+      - name: Preparar e iniciar homologacao descartavel das duas empresas
+        run: |
+          docker run --rm --network nexora-ci -v "$PWD:/fixtures:ro" -e NODE_PATH=/app/node_modules -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_ci -e NEXORA_CI_ISOLATED=true nexora-candidate node /fixtures/tests/homologacao-http.cjs prepare
+          docker run -d --rm --name nexora-homo --network nexora-ci -p 127.0.0.1:3108:3000 -e NEXORA_HOMOLOGACAO=true -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_multiempresas_homologacao -e AUTH_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA -e N8N_CATALOG_TOKEN=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB -e HOMO_WHATSAPP_DESTINO=5511999997272 -e HOMO_CLIENTE_WHATSAPP=5511999992725 -e HOMO_LOJA_WHATSAPP=5511999991859 nexora-homo
+          curl --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3108/admin > /tmp/homo-admin.html
+          docker logs nexora-homo 2>&1 | grep -q NEXORA_MULTIEMPRESAS_HOMO_PREFLIGHT_OK_SEM_ENVIOS
+      - name: Conferir HTTP de homologacao e protecao dos dados comerciais
+        run: docker run --rm --network nexora-ci -v "$PWD:/fixtures:ro" -e NODE_PATH=/app/node_modules -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_ci -e NEXORA_CI_ISOLATED=true nexora-candidate node /fixtures/tests/homologacao-http.cjs
+      - name: Salvar lockfile validado
+        if: always() && hashFiles('package-lock.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nexora-candidate-lockfile
+          path: package-lock.json
+          retention-days: 7
+      - name: Exibir diagnóstico do servidor em caso de falha
+        if: failure()
+        run: |
+          docker logs nexora-candidate || true
+          docker logs nexora-homo || true
+      - name: Encerrar servidor de teste
+        if: always()
+        run: |
+          docker stop nexora-candidate nexora-homo nexora-test-db || true
+          docker network rm nexora-ci || true
