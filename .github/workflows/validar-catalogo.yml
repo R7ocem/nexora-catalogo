@@ -50,6 +50,8 @@ jobs:
           docker logs nexora-homo 2>&1 | grep -q NEXORA_MULTIEMPRESAS_HOMO_PREFLIGHT_OK_SEM_ENVIOS
       - name: Conferir HTTP de homologacao e protecao dos dados comerciais
         run: docker run --rm --network nexora-ci -v "$PWD:/fixtures:ro" -e NODE_PATH=/app/node_modules -e DATABASE_URL=postgres://nexora_test:CI-FAKE-ONLY@nexora-test-db:5432/nexora_ci -e NEXORA_CI_ISOLATED=true nexora-candidate node /fixtures/tests/homologacao-http.cjs
+      - name: Validar relogio comercial no clone descartavel com rollback
+        run: docker exec nexora-homo node scripts/validar-atendimento-clone.cjs
       - name: Salvar lockfile validado
         if: always() && hashFiles('package-lock.json') != ''
         uses: actions/upload-artifact@v7.0.2

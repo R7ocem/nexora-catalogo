@@ -24,7 +24,9 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 
 COPY --from=builder /app/lib/homologacaoRuntime.mjs ./lib/homologacaoRuntime.mjs
+COPY --from=builder /app/lib/quoteAttendance.mjs ./lib/quoteAttendance.mjs
 COPY --from=builder /app/scripts/iniciar-homologacao.cjs ./scripts/iniciar-homologacao.cjs
+COPY --from=builder /app/scripts/validar-atendimento-clone.cjs ./scripts/validar-atendimento-clone.cjs
 
 EXPOSE 3000
 
