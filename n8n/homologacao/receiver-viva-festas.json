@@ -1,0 +1,2207 @@
+{
+  "name": "NEXORA MULTIEMPRESAS - Receptor viva-festas CLONE SEM ENVIOS - INATIVO",
+  "active": false,
+  "nodes": [
+    {
+      "id": "23f96576-7759-4c06-99d2-e7648e48917a",
+      "name": "[EVOLUTION] Receber Savore HOMO",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexora-multiempresas-viva-festas-homo-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "111d8e74-318f-4481-a215-7616a0a539b7"
+    },
+    {
+      "id": "69816417-207a-40ca-ae42-7a095c4b39fd",
+      "name": "[HOMO] Participantes e Evento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Tres papeis distintos. Preencher em particular, somente com numeros de teste.\nconst CLIENTE = '';\nconst LOJA = '';\nconst NUMERO_INSTANCIA = '';\n// Nunca aceitar esta autorizacao do payload HTTP. Publico permanece fechado.\nconst LOJA_TESTE_AUTORIZADA = false;\n// Perfil de laboratorio confiavel. NUNCA ler empresa do corpo HTTP.\nconst HOMO_COMPANY = \"viva-festas\";\nconst test_business = Object.freeze({company:HOMO_COMPANY,instance:({savore:\"savoregourmet\",\"viva-festas\":\"vivafestas\"})[HOMO_COMPANY]});\nconst BR = /^55\\d{10,11}$/;\n// Alias legado de celular brasileiro; nao remover o nono digito de telefone fixo.\nconst canonical = p => /^55\\d{2}9[6-9]\\d{7}$/.test(p) ? p.slice(0,4)+p.slice(5) : p;\nif (![CLIENTE,LOJA,NUMERO_INSTANCIA].every(p=>BR.test(p)) ||\n    new Set([CLIENTE,LOJA,NUMERO_INSTANCIA].map(canonical)).size !== 3) {\n  return [{json:{permitido:false,motivos:['configuracao_participantes_pendente']}}];\n}\nconst input=$input.first()?.json||{};\nconst obj=x=>x&&typeof x==='object'&&!Array.isArray(x)?x:{};\nconst body=obj(input.body),data=obj(body.data),key=obj(data.key),msg=obj(data.message);\nconst remote=typeof key.remoteJid==='string'?key.remoteJid:'';\nconst alt=typeof key.remoteJidAlt==='string'?key.remoteJidAlt:'';\nconst jid=/^55\\d{10,11}@s\\.whatsapp\\.net$/;\nconst senderJid=jid.test(remote)?remote:/^\\d+@lid$/.test(remote)&&jid.test(alt)?alt:'';\nconst sender=senderJid.split('@')[0];\nconst isCliente=!!sender&&canonical(sender)===canonical(CLIENTE);\nconst isLoja=!!sender&&canonical(sender)===canonical(LOJA);\n// Banco e checkout usam o numero cadastrado, mesmo quando WhatsApp usa alias legado.\nconst numero=isCliente?CLIENTE:isLoja?LOJA:sender;\nconst texto=typeof msg.conversation==='string'?msg.conversation:\n  typeof msg.extendedTextMessage?.text==='string'?msg.extendedTextMessage.text:'';\nconst id=typeof key.id==='string'?key.id.trim():'';\nconst evento=typeof body.event==='string'?body.event.toLowerCase().replace(/_/g,'.'):'';\n\n// No laboratorio nenhuma saida automatica real esta habilitada. Observar apenas o cliente de teste.\n// O MID e registrado pela API; texto, nome, cabecalhos e chave nao sao encaminhados.\nif(key.fromMe===true&&body.instance==='nexora-teste'&&evento==='messages.upsert'&&isCliente&&senderJid&&id&&id.length<=256&&!/[\\x00-\\x1f]/.test(id)){\n const epoch=Number(data.messageTimestamp);\n if(Number.isSafeInteger(epoch)&&epoch>0&&epoch*1000<=Date.now()+60000){\n  return [{json:{permitido:true,route:'OUTGOING',test_business,origem_instance:'nexora-teste',cliente:CLIENTE,loja:LOJA,\n   loja_autorizada_teste_simulado:LOJA_TESTE_AUTORIZADA===true,numero:CLIENTE,message_id:id,papel:'EQUIPE',comando:null,\n   request:{event:'messages.upsert',instance:test_business.instance,data:{key:{fromMe:true,id,remoteJid:CLIENTE+'@s.whatsapp.net'},messageTimestamp:epoch}}}}];\n }\n}\n\nconst motivos=[];\nif(body.instance!=='nexora-teste')motivos.push('instancia_diferente');\nif(evento!=='messages.upsert')motivos.push('evento_diferente');\nif(key.fromMe!==false)motivos.push('nao_e_mensagem_recebida');\nif(!senderJid)motivos.push('remetente_nao_direto');\nif(!isCliente&&!isLoja)motivos.push('participante_nao_autorizado');\nif(!id||id.length>256||/[\\x00-\\x1f]/.test(id))motivos.push('id_invalido');\nif(!texto.trim()||texto.length>12000)motivos.push('texto_ausente_ou_excessivo');\nconst compacto=texto.toLowerCase().replace(/\\s+/g,'');\nlet comando=null,m;\nif((m=compacto.match(/^([123])#0?(\\d{1,10})$/)))comando={acao:m[1],numero_dia:Number(m[2])};\nelse if((m=compacto.match(/^(p|s|f)?0?(\\d{1,10})$/)))comando={acao:({p:'2',s:'3',f:'4'})[m[1]]||'1',numero_dia:Number(m[2])};\nif(comando&&(!Number.isSafeInteger(comando.numero_dia)||comando.numero_dia<1||comando.numero_dia>2147483647))comando=null;\nif(isLoja&&!comando)motivos.push('loja_sem_comando_valido');\nif(isCliente&&comando&&!['1','4'].includes(compacto))motivos.push('comando_loja_nao_autorizado');\nconst diagnostico={instancia_esperada:body.instance==='nexora-teste',evento_mensagem:evento==='messages.upsert',\n  mensagem_propria:key.fromMe===true,telefone_alternativo_presente:jid.test(alt),cliente_corresponde:isCliente,\n  loja_corresponde:isLoja,marcador_nexorahomo:texto.trim().toLowerCase()==='nexorahomo',\n  tipo_remetente:jid.test(remote)?'telefone':/^\\d+@lid$/.test(remote)?'lid':remote.endsWith('@g.us')?'grupo':remote?'outro':'ausente'};\nif(motivos.length)return [{json:{permitido:false,test_business,diagnostico,motivos:[...new Set(motivos)]}}];\nreturn [{json:{permitido:true,route:\"INCOMING\",test_business,diagnostico,loja_autorizada_teste_simulado:LOJA_TESTE_AUTORIZADA===true,origem_instance:'nexora-teste',cliente:CLIENTE,loja:LOJA,\n  numero,message_id:id,mensagem_original:texto,mensagem:texto.trim().toLowerCase(),\n  papel:isLoja?'LOJA':'CLIENTE',comando:isLoja?comando:null}}];\n"
+      },
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "id": "f891ec57-dfdf-450e-9889-6ef19dda4154",
+      "name": "[HOMO] ACK Recebimento",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({received:true,teste:\"MULTIEMPRESAS_HOMO\",permitido:$(\"[HOMO] Participantes e Evento\").first(0).json.permitido===true,processamento:\"consultar_auditoria\",envios_reais:0}) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        560,
+        0
+      ]
+    },
+    {
+      "id": "2a2b301d-aa3a-481a-b69c-3495b4df3d84",
+      "name": "[IF HOMO] Evento Permitido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "efdfa571-8caf-4adf-94c1-d4512e938736",
+              "leftValue": "={{ $('[HOMO] Participantes e Evento').first(0).json.permitido === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        840,
+        0
+      ]
+    },
+    {
+      "id": "36c86253-3cf0-4c9e-b27f-babad2ffe9c4",
+      "name": "[SAVORE] Evento Ignorado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$('[HOMO] Participantes e Evento').first(0).json;\nreturn [{json:{status:r.motivos?.includes('configuracao_participantes_pendente')?'NEXORA_HOMO_REAL_CONFIGURACAO_PENDENTE':'NEXORA_HOMO_REAL_EVENTO_IGNORADO',motivos:r.motivos,acesso_banco:false,envios_reais:0,envios_simulados:0}}];"
+      },
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "id": "759bb60f-3c73-4b1b-b4c9-507af3519da4",
+      "name": "[DB HOMO] Preflight",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT e.id::text AS business_id,\n to_regprocedure('public.nexora_guard_enter(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_handoff(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_finish(text,text,boolean)') IS NOT NULL AND to_regclass('public.nexora_commercial_settings') IS NOT NULL\n AND NOT EXISTS(SELECT 1 FROM nexora_commercial_settings WHERE sends_enabled) AND to_regprocedure('public.nexora_guard_enter_commercial(jsonb,text)') IS NOT NULL AS guard_ok,\n NOT EXISTS(SELECT 1 FROM catalogo_empresas c CROSS JOIN LATERAL(VALUES(c.whatsapp),(c.n8n_kitchen_whatsapp)) n(v)\n WHERE (CASE WHEN length(regexp_replace(COALESCE(n.v,''),'[^0-9]','','g')) IN(10,11) THEN '55' ELSE '' END)||regexp_replace(COALESCE(n.v,''),'[^0-9]','','g') IN($1,CASE WHEN $3::boolean IS TRUE THEN NULL ELSE $2 END)) AS participantes_ok\n FROM catalogo_empresas e WHERE e.slug=$4 AND e.n8n_instance=$5 AND e.ativo AND NOT e.bloqueado;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('[HOMO] Participantes e Evento').first(0).json.cliente,$('[HOMO] Participantes e Evento').first(0).json.loja,$('[HOMO] Participantes e Evento').first(0).json.loja_autorizada_teste_simulado === true,$('[HOMO] Participantes e Evento').first(0).json.test_business.company,$('[HOMO] Participantes e Evento').first(0).json.test_business.instance] }}"
+        }
+      },
+      "position": [
+        1400,
+        0
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f65e0584-2b19-4463-bd30-df53e7419951",
+      "name": "[HOMO] Entrada Mapeada",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst r=$input.first()?.json,e=$('[HOMO] Participantes e Evento').first(0).json;\nconst allowed={savore:'savoregourmet','viva-festas':'vivafestas'},b=e.test_business;\nif(!r?.business_id||r.guard_ok!==true||r.participantes_ok!==true||e.origem_instance!=='nexora-teste'||!b||allowed[b.company]!==b.instance)throw Error('HOMO_PREFLIGHT_RECUSADO');\nreturn [{json:{...e,business_id:r.business_id,company:b.company,instance:b.instance,raw_instance:b.instance,evolution_instance:b.instance,\nsession_id:e.numero+'_'+b.instance,user_id:e.numero,tipo_mensagem:'text',source_verified:true,is_direct_message:true,\nhas_supported_message:true,event_type:'messages.upsert',fromMe:e.route==='OUTGOING',store_authorized:e.papel==='LOJA'&&!!e.comando,\nloja_comando:e.comando,entrada_simulada:false}}];"
+      },
+      "position": [
+        1680,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9500b402-35d2-4fa8-af5f-9fea737087ab",
+      "name": "[CATALOGO] Identificar Referencia",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e=$input.first().json||{};\nconst original=String(e.mensagem_original||e.mensagem||'');\nconst lines=original.replace(/\\\\n/g,'\\n').split(/\\r?\\n/);\nconst references=lines.map(s=>{\n const line=s.trim().replace(/[.!?]$/,'').trim();\n const match=line.match(/^Pedido\\.?\\s+NEXORA\\s*:\\s*(CAT\\s*-\\s*[A-Za-z0-9-][A-Za-z0-9\\s-]*)$/i);\n if(!match)return null;\n // Somente espacos junto aos separadores e prefixo fixo do checkout.\n // Os caracteres e a caixa do restante do identificador permanecem exatos.\n const ref=match[1].trim().replace(/\\s*-\\s*/g,'-').replace(/^cat-/i,'CAT-');\n return /^CAT-[A-Za-z0-9-]{8,100}$/.test(ref)?ref:null;\n}).filter(Boolean);\nconst headerCount=lines.filter(s=>/^Pedido\\.?\\s+NEXORA\\s*:/i.test(s.trim())).length;\nconst valid=references.length===1&&headerCount===1;\nconst isCheckout=headerCount>0||/vim pelo cat[aá]logo|meu pedido:/i.test(original);\n\nconst quoteHeaders=lines.filter(s=>/^Or[cç]amento\\s+NEXORA\\s*:/i.test(s.trim()));\nconst quoteMatch=quoteHeaders.length===1?quoteHeaders[0].trim().match(/^Or[cç]amento\\s+NEXORA\\s*:\\s*(ORC-[A-Za-z0-9-]{8,100})[.!?]?$/i):null;\nconst quoteRef=quoteMatch?quoteMatch[1].replace(/^orc-/i,'ORC-'):null;\nreturn [{json:{...e,orcamento_recebido:quoteHeaders.length>0,orcamento_ref:headerCount===0?quoteRef:null,pedido_catalogo_recebido:isCheckout,\n pedido_checkout_ref:valid?references[0]:null,\n pedido_checkout_referencia_invalida:headerCount>0&&!valid}}];\n"
+      },
+      "position": [
+        0,
+        280
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "2541b6e8-491a-4aea-a043-6af4992b2a8c",
+      "name": "[DB HOMO] Contexto Existente",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\n-- Somente pedidos recentes do cliente controlado. Nunca escolher um entre numeros ambiguos.\nWITH candidatos AS (\n SELECT p.* FROM pedidos p WHERE p.company=$4\n AND REGEXP_REPLACE(COALESCE(p.telefone,''),'[^0-9]','','g')=$1\n AND p.criado_em BETWEEN NOW()-INTERVAL '24 hours' AND NOW()+INTERVAL '1 minute'\n AND NULLIF(BTRIM(p.client_order_key),'') IS NOT NULL\n AND (($2::text IS NOT NULL AND p.pedido_id=$2) OR ($3::int IS NOT NULL AND COALESCE(p.numero_sequencial,p.numero_dia)=$3))\n), alvo AS (SELECT * FROM candidatos WHERE (SELECT count(*) FROM candidatos)=1)\nSELECT (SELECT pedido_id FROM alvo) AS pedido_id,\n (SELECT md5(to_jsonb(p)::text) FROM alvo p) AS pedido_hash,\n (SELECT md5(COALESCE(jsonb_agg(to_jsonb(i) ORDER BY i.id),'[]'::jsonb)::text)\n  FROM pedido_itens i WHERE i.pedido_id IN(SELECT pedido_id FROM alvo)) AS itens_hash,\n (SELECT md5(COALESCE(jsonb_agg(jsonb_build_object('id',cp.id,'q',cp.stock_quantity) ORDER BY cp.id),'[]'::jsonb)::text)\n  FROM catalogo_produtos cp WHERE cp.id IN(SELECT i.product_id FROM pedido_itens i WHERE i.pedido_id IN(SELECT pedido_id FROM alvo))) AS estoque_hash,\n (SELECT md5(to_jsonb(m)::text) FROM memoria_comercial m WHERE m.company=$4 AND m.session_id=$1||('_'||$5::text)) AS memoria_hash;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.cliente,$json.store_authorized?null:$json.pedido_checkout_ref,$json.store_authorized?$json.loja_comando.numero_dia:null,$('[HOMO] Participantes e Evento').first(0).json.test_business.company,$('[HOMO] Participantes e Evento').first(0).json.test_business.instance] }}"
+        }
+      },
+      "position": [
+        280,
+        280
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "77dd0f99-cfbe-4d78-92a0-b0663b4c4a23",
+      "name": "[DB HOMO] Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT 0::int AS tentativas,r->'original_json' AS original_json,r->'session_guard' AS session_guard,r->'conversation' AS conversation\n FROM(SELECT nexora_guard_enter_commercial($1::jsonb,$2::text) r)s;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($('[HOMO] Entrada Mapeada').first(0).json),'multiempresas-homo:'+String($execution.id)] }}"
+        }
+      },
+      "position": [
+        560,
+        280
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "eccd48bd-d783-4323-b009-55afd6040768",
+      "name": "[IF HOMO] Aguardar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f408c01b-f430-4d2c-aad9-145979d99131",
+              "leftValue": "={{ $json.session_guard.action === \"WAIT\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        840,
+        280
+      ]
+    },
+    {
+      "id": "62dafea6-96ac-4868-bf05-c01aa35f50f1",
+      "name": "[HOMO] Limitar Espera",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const antes=Number($input.first()?.json?.tentativas||0);\nif(antes>=25)throw new Error('HOMO_ESPERA_REQUER_REVISAO');return [{json:{tentativas:antes+1}}];"
+      },
+      "position": [
+        1120,
+        280
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "4967ab46-d13c-4674-a48e-8e09977784b8",
+      "name": "[HOMO] Aguardar",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "position": [
+        1400,
+        280
+      ]
+    },
+    {
+      "id": "a4f1dcbc-3460-4c97-972e-18d32aa3da45",
+      "name": "[DB HOMO] Reavaliar Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT $3::int AS tentativas,r->'original_json' AS original_json,r->'session_guard' AS session_guard,r->'conversation' AS conversation\n FROM(SELECT nexora_guard_enter_commercial($1::jsonb,$2::text) r)s;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($('[HOMO] Entrada Mapeada').first(0).json),'multiempresas-homo:'+String($execution.id),$json.tentativas] }}"
+        }
+      },
+      "position": [
+        1680,
+        280
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "53a03697-1475-41ad-9625-0acefcb4fd67",
+      "name": "[HOMO] Decisao Atual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json:$input.first().json}];"
+      },
+      "position": [
+        0,
+        560
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "5debb8a8-378c-41a2-bb82-2d87a2db798e",
+      "name": "[IF HOMO] Processar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d2e48a77-1a26-4e94-ac62-10fd5310c8d4",
+              "leftValue": "={{ $json.session_guard.should_process === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        280,
+        560
+      ]
+    },
+    {
+      "id": "0d2d67fe-3d22-45c4-90e6-73fb19d5bd8f",
+      "name": "[HOMO] Roteador",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e=$('[CATALOGO] Identificar Referencia').first(0).json;\nif($('[HOMO] Decisao Atual').first(0).json.session_guard.action!=='PROCESS')throw new Error('HOMO_SEM_OWNER');\nconst texto=e.mensagem.trim();const route=e.store_authorized?'LOJA':texto==='4'?'HUMANO':\n ['nexorahomo','oi','ola','olá','menu','inicio','início','bom dia','boa tarde','boa noite','1'].includes(texto)?'MENU':\n e.pedido_catalogo_recebido?'CHECKOUT':'HUMANO';return [{json:{...e,route}}];"
+      },
+      "position": [
+        560,
+        560
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ae53b3d3-7b69-452e-a332-11ecef40ba50",
+      "name": "[IF HOMO] Loja?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ff363854-e968-4dff-bfd9-91c513b6bd17",
+              "leftValue": "={{ $json.route === \"LOJA\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        840,
+        560
+      ]
+    },
+    {
+      "id": "b6a49f2a-fd21-46bf-9801-e9e112c241fd",
+      "name": "[IF HOMO] Menu?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ec1e5b13-d7d6-4492-adfe-95b28f4be32e",
+              "leftValue": "={{ $json.route === \"MENU\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1120,
+        560
+      ]
+    },
+    {
+      "id": "161549cc-599c-4d51-ba60-d83a791dd089",
+      "name": "[IF HOMO] Humano?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "426e2062-42dd-4604-ae98-aa436f0d3185",
+              "leftValue": "={{ $json.route === \"HUMANO\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1400,
+        560
+      ]
+    },
+    {
+      "id": "38a8f52f-1cfc-4046-87a4-0003295d9fe6",
+      "name": "[DB HOMO] Carregar Checkout",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\n-- Parametros: $1 slug, $2 instancia, $3 referencia CAT, $4 telefone verificado.\n-- Consulta apenas. Valores/itens do WhatsApp nunca entram nesta query.\nWITH empresa AS (\n SELECT id,slug,n8n_instance FROM public.catalogo_empresas\n WHERE slug=$1 AND n8n_instance=$2 AND ativo=true AND bloqueado=false\n), candidato AS (\n SELECT p.*,REGEXP_REPLACE(COALESCE(p.telefone,''),'[^0-9]','','g') AS telefone_digitos\n FROM public.pedidos p JOIN empresa e ON p.company=e.slug\n WHERE p.pedido_id=$3 AND NULLIF(BTRIM(p.client_order_key),'') IS NOT NULL\n), autorizado AS (\n SELECT p.* FROM candidato p\n WHERE (CASE WHEN LENGTH(p.telefone_digitos) IN (10,11) THEN '55'||p.telefone_digitos ELSE p.telefone_digitos END)=$4\n AND $4 ~ '^[0-9]{10,15}$'\n), agregado AS (\n SELECT p.pedido_id,COUNT(i.id)::int AS linhas,\n  COALESCE(BOOL_AND(COALESCE(i.product_id IS NOT NULL AND cp.id IS NOT NULL\n   AND i.quantidade>0 AND i.preco_unitario>0 AND i.subtotal>0\n   AND i.preco_unitario::text NOT IN ('NaN','Infinity','-Infinity')\n   AND i.subtotal::text NOT IN ('NaN','Infinity','-Infinity')\n   AND ABS(i.subtotal-i.quantidade*i.preco_unitario)<0.005,false)),false) AS itens_validos,\n  SUM(i.subtotal) AS soma,\n  COALESCE(jsonb_agg(jsonb_build_object(\n   'product_id',i.product_id,'produto',i.produto,'nome',i.nome_produto,\n   'quantidade',i.quantidade,'preco_unitario',i.preco_unitario,'subtotal',i.subtotal,\n   'variacoes_escolhidas',COALESCE(i.variacoes_escolhidas,'{}'::jsonb),\n   'variant_id',i.variant_id,'sku',i.sku\n  ) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]'::jsonb) AS itens\n FROM autorizado p CROSS JOIN empresa e\n LEFT JOIN public.pedido_itens i ON i.pedido_id=p.pedido_id\n LEFT JOIN public.catalogo_produtos cp ON cp.id=i.product_id AND cp.empresa_id=e.id\n GROUP BY p.pedido_id\n), avaliacao AS (\n SELECT p.*,a.linhas,a.itens_validos,a.soma,a.itens,\n CASE\n  WHEN p.pedido_id IS NULL THEN 'PEDIDO_NAO_VINCULADO'\n  WHEN p.status<>'confirmado' THEN 'PEDIDO_FORA_DA_ETAPA'\n  WHEN p.criado_em IS NULL OR p.criado_em<NOW()-INTERVAL '24 hours' THEN 'PEDIDO_ANTIGO_REQUER_ATENDIMENTO'\n  WHEN LOWER(BTRIM(COALESCE(p.entrega_retirada,'')))<>'retirada' OR LOWER(BTRIM(COALESCE(p.pagamento,'')))<>'pix' THEN 'FORA_DO_PILOTO_RETIRADA_PIX'\n  WHEN p.total IS NULL OR p.subtotal_produtos IS NULL OR a.soma IS NULL\n    OR p.total::text IN ('NaN','Infinity','-Infinity') OR p.subtotal_produtos::text IN ('NaN','Infinity','-Infinity')\n    OR p.total<=0 OR a.linhas=0 OR NOT a.itens_validos\n    OR ABS(a.soma-p.subtotal_produtos)>=0.005\n    OR ABS(p.total-(p.subtotal_produtos-COALESCE(p.desconto,0)+COALESCE(p.taxa_entrega,0)))>=0.005 THEN 'PEDIDO_INCONSISTENTE'\n  WHEN COALESCE(p.enviado_cozinha,false) THEN 'JA_NOTIFICADO'\n  ELSE 'VINCULADO'\n END AS resultado\n FROM (SELECT 1) raiz LEFT JOIN autorizado p ON true LEFT JOIN agregado a ON a.pedido_id=p.pedido_id\n)\nSELECT jsonb_build_object('resultado',resultado,'pedido',CASE WHEN resultado IN ('VINCULADO','JA_NOTIFICADO') THEN\n jsonb_build_object('pedido_id',pedido_id,'company',company,'session_id_checkout',session_id,\n 'session_id_atendimento',$4||'_'||$2,'numero_cliente',$4,'numero_sequencial',COALESCE(numero_sequencial,numero_dia),\n 'status',status,'total',total,'subtotal_produtos',subtotal_produtos,'itens',itens,\n 'tipo_entrega',LOWER(BTRIM(entrega_retirada)),'forma_pagamento',LOWER(BTRIM(pagamento))) ELSE NULL END) AS vinculo\nFROM avaliacao;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.company,$json.raw_instance,$json.pedido_checkout_ref,$json.numero] }}"
+        }
+      },
+      "position": [
+        1680,
+        560
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "87217991-f9b0-4467-ab5e-71aa09fa3ce6",
+      "name": "[CATALOGO] Restaurar Pedido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const result=$input.first().json.vinculo||{};\nconst e=$('[CATALOGO] Identificar Referencia').first(0).json;\nconst order=result.pedido;\nif(!['VINCULADO','JA_NOTIFICADO'].includes(result.resultado)||!order){\n return [{json:{...e,pedido_checkout_vinculado:false,pedido_checkout_motivo:result.resultado||'PEDIDO_NAO_VINCULADO',\n  resposta:'Nao consegui vincular essa mensagem a um pedido recente do catalogo deste WhatsApp. A equipe da loja pode conferir sua confirmacao antes de prosseguir.'}}];\n}\nif(order.pedido_id!==$('[DB HOMO] Contexto Existente').first(0).json.pedido_id||order.company!==e.company||order.numero_cliente!==e.numero||order.session_id_atendimento!==e.session_id)\n throw new Error('Vinculo de empresa/cliente/sessao divergente');\nreturn [{json:{...e,pedido_checkout_vinculado:true,pedido_checkout_ja_notificado:result.resultado==='JA_NOTIFICADO',\n pedido_catalogo_recebido:true,pedido_id:order.pedido_id,numero_sequencial:order.numero_sequencial,\n numero_exibicao:order.numero_sequencial,pedido_atual:{itens:order.itens,total:Number(order.total)},\n comercial:{...(e.comercial||{}),pedido_id:order.pedido_id,pedido_atual:{itens:order.itens,total:Number(order.total)},\n  forma_pagamento:order.forma_pagamento,tipo_entrega:order.tipo_entrega,\n  lead_stage:'aguardando_aceite_loja',ultima_acao:'pedido_checkout_vinculado'},\n session_id_checkout:order.session_id_checkout}}];\n"
+      },
+      "position": [
+        0,
+        840
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7545de3d-9e94-4d72-b82b-06b581feb8fb",
+      "name": "[IF HOMO] Vinculado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "35a937a3-ff0b-4fca-acfc-787fc2749e52",
+              "leftValue": "={{ $json.pedido_checkout_vinculado === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        280,
+        840
+      ]
+    },
+    {
+      "id": "5efa6cd6-c487-4a93-a989-f38d420c1377",
+      "name": "[IF HOMO] Ja Notificado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "900c45c1-8922-4dc9-b8f6-6e769b488279",
+              "leftValue": "={{ $json.pedido_checkout_ja_notificado === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        560,
+        840
+      ]
+    },
+    {
+      "id": "6a4a84a8-4979-41f2-9d24-e020cd321552",
+      "name": "[DB HOMO] Salvar Memoria Checkout",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nINSERT INTO memoria_comercial(session_id,user_id,company,mensagem,precisa_humano,intent,ultima_acao,lead_stage,pedido_atual,pedido_id,tipo_entrega,updated_at)\nVALUES($1,$2,$5,'Confirmacao de checkout vinculada',false,'comprar','pedido_checkout_vinculado','aguardando_aceite_loja',$3::jsonb,$4,'retirada',NOW())\nON CONFLICT(session_id) DO UPDATE SET pedido_id=EXCLUDED.pedido_id,pedido_atual=EXCLUDED.pedido_atual,\n tipo_entrega=EXCLUDED.tipo_entrega,ultima_acao=EXCLUDED.ultima_acao,lead_stage=EXCLUDED.lead_stage,updated_at=NOW()\nWHERE memoria_comercial.company=$5 AND COALESCE(memoria_comercial.precisa_humano,false)=false\n AND (memoria_comercial.pedido_id IS NULL OR memoria_comercial.pedido_id=EXCLUDED.pedido_id\n  OR EXISTS(SELECT 1 FROM pedidos p WHERE p.pedido_id=memoria_comercial.pedido_id AND p.company=$5 AND p.status IN ('finalizado','cancelado')))\nRETURNING true AS memoria_salva;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.session_id,$json.numero,JSON.stringify($json.pedido_atual),$json.pedido_id,$('[HOMO] Participantes e Evento').first(0).json.test_business.company] }}"
+        }
+      },
+      "position": [
+        840,
+        840
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "35eba107-2bd9-4e88-9c29-6c90f5363ea2",
+      "name": "[HOMO] Confirmar Memoria",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if(!$input.first()?.json?.memoria_salva)throw new Error('HOMO_MEMORIA_RECUSADA');return [{json:$('[CATALOGO] Restaurar Pedido').first(0).json}];"
+      },
+      "position": [
+        1120,
+        840
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d98116d4-c080-4e73-930d-e77a98d924fb",
+      "name": "[DB HOMO] Reservar Aviso",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nUPDATE pedidos SET erro_envio_cozinha='HOMO_RESERVADO:'||$3,atualizado_em=NOW()\nWHERE company=$4 AND pedido_id=$1 AND telefone=$2 AND status='confirmado'\n AND NOT enviado_cozinha AND NULLIF(BTRIM(erro_envio_cozinha),'') IS NULL\nRETURNING pedido_id,true AS reservado;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.pedido_id,$json.numero,'multiempresas-homo:'+String($execution.id),$('[HOMO] Participantes e Evento').first(0).json.test_business.company] }}"
+        }
+      },
+      "position": [
+        1400,
+        840
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "212e66da-5ab0-47f6-bf59-1534654c919a",
+      "name": "[SIMULADO] Avisar Loja",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if(!$input.first()?.json?.reservado)throw new Error('HOMO_AVISO_NAO_RESERVADO');const e=$('[HOMO] Entrada Mapeada').first(0).json,p=$('[CATALOGO] Restaurar Pedido').first(0).json;\nreturn [{json:{simulado:true,tipo:'pedido_loja',mensagens:[{number:e.loja,text:'Pedido #'+p.numero_sequencial+' confirmado pelo checkout. Total R$ '+Number(p.pedido_atual.total).toFixed(2)}]}}];"
+      },
+      "position": [
+        1680,
+        840
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7b1b7bf0-814e-4dd5-ac73-a6157a9f53ff",
+      "name": "[DB HOMO] Marcar Aviso",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nUPDATE pedidos SET enviado_cozinha=true,enviado_cozinha_em=NOW(),erro_envio_cozinha=NULL,atualizado_em=NOW()\nWHERE pedido_id=$1 AND company=$3 AND erro_envio_cozinha='HOMO_RESERVADO:'||$2 AND NOT enviado_cozinha RETURNING true AS marcado;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('[CATALOGO] Restaurar Pedido').first(0).json.pedido_id,'multiempresas-homo:'+String($execution.id),$('[HOMO] Participantes e Evento').first(0).json.test_business.company] }}"
+        }
+      },
+      "position": [
+        0,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e631e821-cdca-450f-a112-69be308baedc",
+      "name": "[SIMULADO] Confirmar Cliente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if(!$input.first()?.json?.marcado)throw new Error('HOMO_RESERVA_DIVERGENTE');const e=$('[HOMO] Entrada Mapeada').first(0).json,p=$('[CATALOGO] Restaurar Pedido').first(0).json;\nreturn [{json:{simulado:true,tipo:'confirmacao_cliente',mensagens:[{number:e.cliente,text:'Pedido #'+p.numero_sequencial+' recebido. Aguarde a loja.'}]}}];"
+      },
+      "position": [
+        280,
+        1120
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "51c4df2c-4424-4373-8f62-d878658caf68",
+      "name": "[DB HOMO] Atualizar Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nWITH alvo AS (\n SELECT * FROM pedidos WHERE company=$6 AND pedido_id=$1\n AND COALESCE(numero_sequencial,numero_dia)=$2::int\n AND telefone=$5 AND NULLIF(BTRIM(client_order_key),'') IS NOT NULL\n AND criado_em BETWEEN NOW()-INTERVAL '24 hours' AND NOW()+INTERVAL '1 minute'\n FOR UPDATE\n), decisao AS (\n SELECT CASE\n  WHEN NOT EXISTS(SELECT 1 FROM alvo) THEN 'pedido_nao_encontrado'\n  WHEN $3='3' AND LOWER((SELECT entrega_retirada FROM alvo))<>'entrega' THEN 'pedido_nao_e_entrega'\n  WHEN $3 NOT IN ('1','2','3','4') THEN 'comando_invalido'\n  WHEN NOT COALESCE((SELECT enviado_cozinha FROM alvo),false) THEN 'pedido_nao_notificado'\n  WHEN EXISTS(SELECT 1 FROM alvo WHERE status_preparo=CASE $3 WHEN '1' THEN 'em_preparo' WHEN '2' THEN 'pronto' WHEN '3' THEN 'saiu_entrega' WHEN '4' THEN 'finalizado' END) THEN 'status_ja_aplicado'\n  WHEN EXISTS(SELECT 1 FROM alvo WHERE status<>'confirmado') THEN 'pedido_fora_da_etapa'\n  WHEN $3='1' AND EXISTS(SELECT 1 FROM alvo WHERE NULLIF(BTRIM(status_preparo),'') IS NOT NULL) THEN 'transicao_invalida'\n  WHEN $3='2' AND EXISTS(SELECT 1 FROM alvo WHERE status_preparo IS DISTINCT FROM 'em_preparo') THEN 'transicao_invalida'\n  WHEN $3='3' THEN 'fora_do_piloto_retirada'\n  WHEN $3='4' AND EXISTS(SELECT 1 FROM alvo WHERE status_preparo IS DISTINCT FROM 'pronto') THEN 'transicao_invalida'\n  ELSE NULL END AS erro\n), atualizado AS (\n UPDATE pedidos p SET\n  status_preparo=CASE $3 WHEN '1' THEN 'em_preparo' WHEN '2' THEN 'pronto' WHEN '4' THEN 'finalizado' END,\n  status=CASE WHEN $3='4' THEN 'finalizado' ELSE p.status END,\n  preparo_em=CASE WHEN $3='1' THEN NOW() ELSE p.preparo_em END,\n  pronto_em=CASE WHEN $3='2' THEN NOW() ELSE p.pronto_em END,\n  finalizado_em=CASE WHEN $3='4' THEN NOW() ELSE p.finalizado_em END,atualizado_em=NOW()\n WHERE p.pedido_id=(SELECT pedido_id FROM alvo) AND p.company=$6 AND (SELECT erro FROM decisao) IS NULL\n RETURNING p.*\n), limpar AS (\n UPDATE memoria_comercial m SET pedido_id=NULL,pedido_atual='{\"itens\":[],\"total\":0}'::jsonb,\n  lead_stage='menu_principal',intent='conversa',ultima_acao='pedido_finalizado',tipo_entrega=NULL,\n  endereco_entrega=NULL,latitude_entrega=NULL,longitude_entrega=NULL,produto_pendente=NULL,updated_at=NOW()\n FROM atualizado p WHERE $3='4' AND m.company=p.company AND m.pedido_id=p.pedido_id\n AND m.session_id IN(p.session_id,p.telefone||'_'||$4) RETURNING m.id\n)\nSELECT (SELECT erro FROM decisao) AS erro_status_loja,EXISTS(SELECT 1 FROM atualizado) AS atualizou;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('[DB HOMO] Contexto Existente').first(0).json.pedido_id,$json.loja_comando.numero_dia,$json.loja_comando.acao,$json.raw_instance,$json.cliente,$('[HOMO] Participantes e Evento').first(0).json.test_business.company] }}"
+        }
+      },
+      "position": [
+        560,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e14f4f7c-c866-4483-ad04-f1ed206d6a71",
+      "name": "[IF HOMO] Status Atualizado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "57535dcf-b599-49ce-8001-be30a037d42c",
+              "leftValue": "={{ $json.atualizou === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        840,
+        1120
+      ]
+    },
+    {
+      "id": "82ea7875-154f-451f-b2ca-61186ca7770a",
+      "name": "[SIMULADO] Status Cliente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e=$('[HOMO] Entrada Mapeada').first(0).json;if(!e.store_authorized)throw new Error('HOMO_LOJA_NAO_AUTORIZADA');\nreturn [{json:{simulado:true,tipo:'status_pedido',impressao_simulada:true,mensagens:[{number:e.cliente,text:'Atualizacao do pedido #'+e.loja_comando.numero_dia}]}}];"
+      },
+      "position": [
+        1120,
+        1120
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6618afb7-acc9-43f7-b093-392e62c786ff",
+      "name": "[DB HOMO] Ativar HUMAN",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT nexora_guard_handoff($1::jsonb,$2::text) AS payload;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($('[HOMO] Entrada Mapeada').first(0).json),'multiempresas-homo:'+String($execution.id)] }}"
+        }
+      },
+      "position": [
+        1400,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "2251707e-ef2d-40c9-b45f-bef89ec1e00d",
+      "name": "[DB HOMO] Salvar HUMAN",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nINSERT INTO memoria_comercial(session_id,user_id,company,precisa_humano,lead_stage,pedido_atual,updated_at)\nVALUES($1,$2,$3,true,'aguardando_atendimento_humano','{\"itens\":[],\"total\":0}'::jsonb,NOW())\nON CONFLICT(session_id) DO UPDATE SET precisa_humano=true,lead_stage='aguardando_atendimento_humano',updated_at=NOW()\nWHERE memoria_comercial.company=$3 RETURNING true AS humano_salvo;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('[HOMO] Entrada Mapeada').first(0).json.session_id,$('[HOMO] Entrada Mapeada').first(0).json.numero,$('[HOMO] Participantes e Evento').first(0).json.test_business.company] }}"
+        }
+      },
+      "position": [
+        1680,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "4d5414ca-fa7a-4a8a-a4b7-8ac77a6b3e04",
+      "name": "[SIMULADO] Atendimento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if(!$input.first()?.json?.humano_salvo)throw new Error('HOMO_MEMORIA_HUMANA_RECUSADA');const e=$('[HOMO] Entrada Mapeada').first(0).json;\nreturn [{json:{simulado:true,tipo:'atendimento_humano',mensagens:[{number:e.cliente,text:'Atendimento humano solicitado.'},{number:e.loja,text:'Novo atendimento humano.'}]}}];"
+      },
+      "position": [
+        0,
+        1400
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "30daba8e-8172-4f03-9b4e-6eb434e8770a",
+      "name": "[SIMULADO] Menu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e=$('[HOMO] Entrada Mapeada').first(0).json;return [{json:{simulado:true,tipo:'menu',mensagens:[{number:e.cliente,text:'Menu de homologacao. 1 - Catalogo; 4 - Atendimento humano.'}]}}];"
+      },
+      "position": [
+        280,
+        1400
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ff7fe97a-7767-453c-9404-0cb5f0b3931c",
+      "name": "[DB HOMO] Concluir Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT nexora_guard_finish($1::text,'DONE',$2::boolean) AS guard_finished;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ ['multiempresas-homo:'+String($execution.id),$('[SIMULADO] Menu').isExecuted] }}"
+        }
+      },
+      "position": [
+        560,
+        1400
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bae76ece-618c-4bad-9950-157a165dc52e",
+      "name": "[DB HOMO] Registrar Falha",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nWITH concluido AS(SELECT nexora_guard_finish($1::text,'REVIEW',false) AS retido),fila AS(\n UPDATE n8n_guard_inbox SET status='REVIEW',reason='HOMO_EXECUTION_ERROR',updated_at=NOW()\n WHERE business_id=$2 AND message_id=$3 AND status='QUEUED' RETURNING true AS retido)\n SELECT (SELECT retido FROM concluido) OR EXISTS(SELECT 1 FROM fila) AS requires_review;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ ['multiempresas-homo:'+String($execution.id),$('[HOMO] Entrada Mapeada').first(0).json.business_id,$('[HOMO] Entrada Mapeada').first(0).json.message_id] }}"
+        }
+      },
+      "position": [
+        840,
+        1400
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c168979d-0e30-4209-bfd9-cf49b1093cfb",
+      "name": "[DB HOMO] Ler Resultado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT current_database() AS banco,p.pedido_id,COALESCE(p.numero_sequencial,p.numero_dia) AS numero_pedido,\n p.status AS status_pedido,p.status_preparo,p.total,p.enviado_cozinha,\n COALESCE(c.mode,'BOT') AS mode,c.processing_owner IS NULL AS owner_liberado,\n (SELECT status FROM n8n_guard_inbox WHERE business_id=$1 AND message_id=$3) AS status_mensagem,\n m.pedido_id AS memoria_pedido_id,m.lead_stage AS etapa_memoria,COALESCE(m.precisa_humano,false) AS memoria_humana,\n (CASE WHEN p.pedido_id IS NULL THEN NULL ELSE md5(to_jsonb(p)::text) END) IS NOT DISTINCT FROM $6::text AS pedido_preservado,\n md5(to_jsonb(m)::text) IS NOT DISTINCT FROM $7::text AS memoria_preservada,\n (SELECT md5(COALESCE(jsonb_agg(to_jsonb(i) ORDER BY i.id),'[]'::jsonb)::text) FROM pedido_itens i WHERE i.pedido_id=p.pedido_id)=$8 AS itens_preservados,\n (SELECT md5(COALESCE(jsonb_agg(jsonb_build_object('id',cp.id,'q',cp.stock_quantity) ORDER BY cp.id),'[]'::jsonb)::text) FROM catalogo_produtos cp\n WHERE cp.id IN(SELECT i.product_id FROM pedido_itens i WHERE i.pedido_id=p.pedido_id))=$9 AS estoque_preservado\n FROM (SELECT 1) raiz LEFT JOIN pedidos p ON p.company=$10 AND p.pedido_id=$5\n LEFT JOIN n8n_conversations c ON c.business_id=$1 AND c.customer_phone=$2\n LEFT JOIN memoria_comercial m ON m.company=$10 AND m.session_id=$4||('_'||$11::text);",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('[HOMO] Entrada Mapeada').first(0).json.business_id,$('[HOMO] Entrada Mapeada').first(0).json.numero,$('[HOMO] Entrada Mapeada').first(0).json.message_id,$('[HOMO] Entrada Mapeada').first(0).json.cliente,$('[DB HOMO] Contexto Existente').first(0).json.pedido_id,$('[DB HOMO] Contexto Existente').first(0).json.pedido_hash,$('[DB HOMO] Contexto Existente').first(0).json.memoria_hash,$('[DB HOMO] Contexto Existente').first(0).json.itens_hash,$('[DB HOMO] Contexto Existente').first(0).json.estoque_hash,$('[HOMO] Participantes e Evento').first(0).json.test_business.company,$('[HOMO] Participantes e Evento').first(0).json.test_business.instance] }}"
+        }
+      },
+      "position": [
+        1120,
+        1400
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7c975d83-309d-4f50-9215-56a38afe2f5a",
+      "name": "[SAVORE] Resultado Seguro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "function normal(name){const n=$(name);if(!n.isExecuted)return [];try{return n.all(0).filter(x=>x?.json);}catch{return [];}}\nconst get=name=>normal(name)[0]?.json;\nconst r=$input.first()?.json,e=get('[HOMO] Entrada Mapeada'),snap=get('[DB HOMO] Contexto Existente');\nif(!r||!e||!snap||r.banco!=='nexora_multiempresas_homologacao')throw new Error('HOMO_RESUMO_INCOMPLETO');\nconst falha=!!get('[DB HOMO] Registrar Falha');\nconst action=get('[HOMO] Decisao Atual')?.session_guard?.action||null;\nconst simulados=[];\nfor(const name of ['[SIMULADO] Avisar Loja','[SIMULADO] Confirmar Cliente','[SIMULADO] Status Cliente','[SIMULADO] Atendimento','[SIMULADO] Menu']){\n for(const {json} of normal(name)){\n  if(json.simulado!==true)throw new Error('HOMO_SAIDA_NAO_SIMULADA');\n  for(const msg of json.mensagens||[]){\n   if(![e.cliente,e.loja].includes(msg.number)||!String(msg.text||'').trim())throw new Error('HOMO_DESTINATARIO_DIVERGENTE');\n   simulados.push({destino:msg.number===e.cliente?'cliente_teste':'loja_teste',tipo:json.tipo||'texto'});\n  }\n }\n}\nif(r.itens_preservados!==true||r.estoque_preservado!==true)throw new Error('HOMO_ITENS_OU_ESTOQUE_DIVERGENTES');\nif(falha){if(r.status_mensagem!=='REVIEW'&&r.owner_liberado===true)throw new Error('HOMO_FALHA_NAO_RETIDA');}\nelse if(action==='PROCESS'){\n if(r.status_mensagem!=='DONE'||r.owner_liberado!==true)throw new Error('HOMO_GUARD_NAO_CONCLUIDO');\n}else if(simulados.length||r.pedido_preservado!==true||r.memoria_preservada!==true)throw new Error('HOMO_BLOQUEADO_COM_EFEITOS');\nconst vinculo=get('[CATALOGO] Restaurar Pedido'),statusLoja=get('[DB HOMO] Atualizar Status');\nlet status=falha?'NEXORA_HOMO_REAL_REQUER_REVISAO':action==='IGNORE_DUPLICATE'?'NEXORA_HOMO_REAL_DUPLICATA_OK':\n action==='IGNORE_HUMAN_MODE'?'NEXORA_HOMO_REAL_HUMAN_SILENCIADO_OK':action!=='PROCESS'?'NEXORA_HOMO_REAL_BLOQUEADO':\n e.store_authorized?'NEXORA_HOMO_REAL_COMANDO_LOJA_OK':vinculo?.pedido_checkout_vinculado?\n vinculo.pedido_checkout_ja_notificado?'NEXORA_HOMO_REAL_PEDIDO_JA_NOTIFICADO_OK':'NEXORA_HOMO_REAL_PEDIDO_INTEGRADO_OK':\n get('[DB HOMO] Salvar HUMAN')?'NEXORA_HOMO_REAL_HUMAN_OK':'NEXORA_HOMO_REAL_MENU_OK';\nif(!falha&&vinculo?.pedido_checkout_vinculado&&!vinculo.pedido_checkout_ja_notificado&&\n (simulados.length!==2||r.enviado_cozinha!==true||r.memoria_pedido_id!==r.pedido_id))throw new Error('HOMO_AVISO_INCOMPLETO');\nif(!falha&&vinculo?.pedido_checkout_ja_notificado&&simulados.length)throw new Error('HOMO_PEDIDO_REENVIADO');\nreturn [{json:{status,banco:r.banco,entrada_simulada:false,origem_instance:'nexora-teste',empresa:e.company,instancia_mapeada:e.instance,\n action,autorizado_loja:e.store_authorized,status_mensagem:r.status_mensagem,owner_liberado:r.owner_liberado,\n mode:r.mode,pedido_id:r.pedido_id,numero_pedido:r.numero_pedido,status_pedido:r.status_pedido,status_preparo:r.status_preparo,\n total:r.total===null?null:Number(r.total),erro_status_loja:statusLoja?.erro_status_loja||null,\n atualizacao_executada:statusLoja?.atualizou===true,etapa_memoria:r.etapa_memoria,memoria_humana:r.memoria_humana,\n itens_preservados:r.itens_preservados,estoque_preservado_no_receptor:r.estoque_preservado,\n pedido_preservado:r.pedido_preservado,memoria_preservada:r.memoria_preservada,\n pedidos_criados_pelo_receptor:0,envios_reais:0,envios_simulados:simulados.length,destinos_simulados:simulados,\n impressoes_reais:0,impressao_simulada:!!get('[SIMULADO] Status Cliente'),\n limite:'Evento real autenticado da instancia de teste, clone multiempresas, saidas simuladas. Nao valida WhatsApp de saida ou workers concorrentes.'}}];\n"
+      },
+      "position": [
+        1400,
+        1400
+      ]
+    },
+    {
+      "id": "107fee28-5a74-43b3-ac1f-baea788015e4",
+      "name": "[SAVORE] Preflight Recusado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json:{status:'NEXORA_HOMO_REAL_PREFLIGHT_RECUSADO',envios_reais:0,envios_simulados:0,limite:'Conferir credencial de homologacao, Guard, empresa e participantes. Nao compartilhar entrada bruta.'}}];"
+      },
+      "position": [
+        1680,
+        1400
+      ]
+    },
+    {
+      "id": "a5269508-7aa9-4bd1-8ef2-a7aadd70ad21",
+      "name": "[HOMO] Diagnostico Recebimento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Projecao fechada: nunca persistir payload, telefone, mensagem, headers ou erro bruto.\nconst e=$('[HOMO] Participantes e Evento').first(0).json;\nconst raw=$input.first()?.json||{};\nconst allowedReasons=new Set(['configuracao_participantes_pendente','instancia_diferente','evento_diferente','nao_e_mensagem_recebida','remetente_nao_direto','participante_nao_autorizado','id_invalido','texto_ausente_ou_excessivo','loja_sem_comando_valido','comando_loja_nao_autorizado']);\nconst summary={status:'NEXORA_HOMO_REAL_RECEBIDO',entrada_simulada:false,envios_reais:0,impressoes_reais:0};\nif(typeof raw.status==='string'&&/^NEXORA_HOMO_REAL_[A-Z_]{2,80}$/.test(raw.status))summary.status=raw.status;\nfor(const k of ['owner_liberado','autorizado_loja','memoria_humana','itens_preservados','estoque_preservado_no_receptor','pedido_preservado','memoria_preservada','atualizacao_executada','impressao_simulada'])if(typeof raw[k]==='boolean')summary[k]=raw[k];\nconst enums={action:['PROCESS','WAIT','IGNORE_DUPLICATE','IGNORE_HUMAN_MODE','IGNORE_RECENT_MENU','REQUIRES_REVIEW'],mode:['BOT','HUMAN'],status_mensagem:['QUEUED','PROCESSING','DONE','IGNORED','REVIEW'],status_pedido:['confirmado','finalizado','cancelado'],status_preparo:['em_preparo','pronto','saiu_entrega','finalizado'],etapa_memoria:['menu_principal','aguardando_aceite_loja','aguardando_atendimento_humano'],erro_status_loja:['pedido_nao_encontrado','pedido_nao_e_entrega','pedido_nao_notificado','transicao_invalida','status_ja_aplicado','pedido_fora_da_etapa']};\nfor(const [k,values] of Object.entries(enums))if(raw[k]===null||values.includes(raw[k]))summary[k]=raw[k];\nfor(const k of ['numero_pedido','envios_simulados','pedidos_criados_pelo_receptor'])if(Number.isSafeInteger(raw[k])&&raw[k]>=0&&raw[k]<=2147483647)summary[k]=raw[k];\nif(typeof raw.total==='number'&&Number.isFinite(raw.total)&&raw.total>=0&&raw.total<=1000000)summary.total=raw.total;\nif(e.test_business)summary.empresa=e.test_business.company;\nfor(const k of ['referencia_verificada','guard_claimed'])if(typeof raw[k]==='boolean')summary[k]=raw[k];\nif(['HUMAN_ATTENDANCE','AUTOMATED_MESSAGE','REVIEW_OUTGOING_ORIGIN','IGNORED'].includes(raw.kind))summary.kind=raw.kind;\nif(Number.isSafeInteger(raw.orcamentos_atingidos)&&raw.orcamentos_atingidos>=0)summary.orcamentos_atingidos=raw.orcamentos_atingidos;\nsummary.motivos=(Array.isArray(raw.motivos)?raw.motivos:e.motivos||[]).filter(x=>allowedReasons.has(x));\nsummary.diagnostico={};\nfor(const k of ['instancia_esperada','evento_mensagem','mensagem_propria','telefone_alternativo_presente','cliente_corresponde','loja_corresponde','marcador_nexorahomo'])if(typeof e.diagnostico?.[k]==='boolean')summary.diagnostico[k]=e.diagnostico[k];\nif(['telefone','lid','grupo','outro','ausente'].includes(e.diagnostico?.tipo_remetente))summary.diagnostico.tipo_remetente=e.diagnostico.tipo_remetente;\nif(typeof $execution.id!=='string'&&typeof $execution.id!=='number')throw new Error('HOMO_EXECUCAO_AUSENTE');\nconst id=String($execution.id);if(!/^[a-zA-Z0-9:_-]{1,120}$/.test(id))throw new Error('HOMO_EXECUCAO_INVALIDA');\nreturn [{json:{execution_id:id,auditar:!e.motivos?.includes('configuracao_participantes_pendente'),resumo:summary}}];\n"
+      },
+      "position": [
+        0,
+        2310
+      ]
+    },
+    {
+      "id": "d678e5d5-699f-47df-bfcd-6f29d8acdb7d",
+      "name": "[IF HOMO] Auditar Recebimento?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e0983d68-e882-4fd4-aac6-f29530c2304f",
+              "leftValue": "={{ $json.auditar === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        0,
+        2315
+      ]
+    },
+    {
+      "id": "c08f97bb-e794-4ce4-bdee-1e792e4547b2",
+      "name": "[DB HOMO] Auditar Recebimento",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nINSERT INTO public.n8n_homologacao_webhook_audit(execution_id,summary) VALUES($1,$2::jsonb) ON CONFLICT(execution_id) DO UPDATE SET summary=EXCLUDED.summary,updated_at=now() RETURNING summary AS resumo;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.execution_id,JSON.stringify($json.resumo)] }}"
+        }
+      },
+      "position": [
+        0,
+        2320
+      ]
+    },
+    {
+      "id": "a70044e4-df8a-40e6-a7a9-8f9fca489f69",
+      "name": "[HOMO] Diagnostico Final",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Projecao fechada: nunca persistir payload, telefone, mensagem, headers ou erro bruto.\nconst e=$('[HOMO] Participantes e Evento').first(0).json;\nconst raw=$input.first()?.json||{};\nconst allowedReasons=new Set(['configuracao_participantes_pendente','instancia_diferente','evento_diferente','nao_e_mensagem_recebida','remetente_nao_direto','participante_nao_autorizado','id_invalido','texto_ausente_ou_excessivo','loja_sem_comando_valido','comando_loja_nao_autorizado']);\nconst summary={status:'NEXORA_HOMO_REAL_RECEBIDO',entrada_simulada:false,envios_reais:0,impressoes_reais:0};\nif(typeof raw.status==='string'&&/^NEXORA_HOMO_REAL_[A-Z_]{2,80}$/.test(raw.status))summary.status=raw.status;\nfor(const k of ['owner_liberado','autorizado_loja','memoria_humana','itens_preservados','estoque_preservado_no_receptor','pedido_preservado','memoria_preservada','atualizacao_executada','impressao_simulada'])if(typeof raw[k]==='boolean')summary[k]=raw[k];\nconst enums={action:['PROCESS','WAIT','IGNORE_DUPLICATE','IGNORE_HUMAN_MODE','IGNORE_RECENT_MENU','REQUIRES_REVIEW'],mode:['BOT','HUMAN'],status_mensagem:['QUEUED','PROCESSING','DONE','IGNORED','REVIEW'],status_pedido:['confirmado','finalizado','cancelado'],status_preparo:['em_preparo','pronto','saiu_entrega','finalizado'],etapa_memoria:['menu_principal','aguardando_aceite_loja','aguardando_atendimento_humano'],erro_status_loja:['pedido_nao_encontrado','pedido_nao_e_entrega','pedido_nao_notificado','transicao_invalida','status_ja_aplicado','pedido_fora_da_etapa']};\nfor(const [k,values] of Object.entries(enums))if(raw[k]===null||values.includes(raw[k]))summary[k]=raw[k];\nfor(const k of ['numero_pedido','envios_simulados','pedidos_criados_pelo_receptor'])if(Number.isSafeInteger(raw[k])&&raw[k]>=0&&raw[k]<=2147483647)summary[k]=raw[k];\nif(typeof raw.total==='number'&&Number.isFinite(raw.total)&&raw.total>=0&&raw.total<=1000000)summary.total=raw.total;\nif(e.test_business)summary.empresa=e.test_business.company;\nfor(const k of ['referencia_verificada','guard_claimed'])if(typeof raw[k]==='boolean')summary[k]=raw[k];\nif(['HUMAN_ATTENDANCE','AUTOMATED_MESSAGE','REVIEW_OUTGOING_ORIGIN','IGNORED'].includes(raw.kind))summary.kind=raw.kind;\nif(Number.isSafeInteger(raw.orcamentos_atingidos)&&raw.orcamentos_atingidos>=0)summary.orcamentos_atingidos=raw.orcamentos_atingidos;\nsummary.motivos=(Array.isArray(raw.motivos)?raw.motivos:e.motivos||[]).filter(x=>allowedReasons.has(x));\nsummary.diagnostico={};\nfor(const k of ['instancia_esperada','evento_mensagem','mensagem_propria','telefone_alternativo_presente','cliente_corresponde','loja_corresponde','marcador_nexorahomo'])if(typeof e.diagnostico?.[k]==='boolean')summary.diagnostico[k]=e.diagnostico[k];\nif(['telefone','lid','grupo','outro','ausente'].includes(e.diagnostico?.tipo_remetente))summary.diagnostico.tipo_remetente=e.diagnostico.tipo_remetente;\nif(typeof $execution.id!=='string'&&typeof $execution.id!=='number')throw new Error('HOMO_EXECUCAO_AUSENTE');\nconst id=String($execution.id);if(!/^[a-zA-Z0-9:_-]{1,120}$/.test(id))throw new Error('HOMO_EXECUCAO_INVALIDA');\nreturn [{json:{execution_id:id,auditar:!e.motivos?.includes('configuracao_participantes_pendente'),resumo:summary}}];\n"
+      },
+      "position": [
+        0,
+        2325
+      ]
+    },
+    {
+      "id": "8b1e7a2b-8f31-4e81-9d30-d314bcadd555",
+      "name": "[IF HOMO] Auditar Resultado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "10006554-8470-467e-8730-647285b0f87a",
+              "leftValue": "={{ $json.auditar === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        0,
+        2330
+      ]
+    },
+    {
+      "id": "81c75086-d4f3-41f3-9493-10715f838020",
+      "name": "[DB HOMO] Auditar Resultado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nINSERT INTO public.n8n_homologacao_webhook_audit(execution_id,summary) VALUES($1,$2::jsonb) ON CONFLICT(execution_id) DO UPDATE SET summary=EXCLUDED.summary,updated_at=now() RETURNING summary AS resumo;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.execution_id,JSON.stringify($json.resumo)] }}"
+        }
+      },
+      "position": [
+        0,
+        2335
+      ]
+    },
+    {
+      "id": "e8beec89-1513-4fdf-85a2-a8892df6a2b8",
+      "name": "[SAVORE] Resultado Auditado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first().json.resumo;if(!r?.status)throw new Error('HOMO_RESUMO_AUSENTE');return [{json:r}];"
+      },
+      "position": [
+        0,
+        2340
+      ]
+    },
+    {
+      "id": "54d51afe-1920-405b-8239-91809a6c928f",
+      "name": "[IF COMERCIAL] Saida da equipe?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9c331f56-ac28-4a6b-8d38-c659c1c5ad0d",
+              "leftValue": "={{ $json.route === 'OUTGOING' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "a4bac3bc-5602-4145-844a-aa388af683b8",
+      "name": "[API COMERCIAL] Observar equipe",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://nexora01_nexora-catalogo-homologacao:3000/api/n8n/commercial",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.request }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "position": [
+        3200,
+        800
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "80b133e8-d922-4ad4-9741-edae67005bdc",
+      "name": "[COMERCIAL] Resultado equipe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first()?.json;if(!['HUMAN_ATTENDANCE','AUTOMATED_MESSAGE','REVIEW_OUTGOING_ORIGIN','IGNORED'].includes(r?.kind))throw Error('COMMERCIAL_OBSERVER_INVALID');return [{json:{status:'NEXORA_HOMO_REAL_EQUIPE_OBSERVADA',kind:r.kind,orcamentos_atingidos:Number.isSafeInteger(r.quotes)?r.quotes:null,empresa:$('[HOMO] Entrada Mapeada').first(0).json.company,envios_reais:0}}];"
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "aa056e16-a4ad-4ed8-8f42-03d75cb27ba8",
+      "name": "[IF COMERCIAL] Comando autorizado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8f59134f-3431-4dc3-8565-75f5eb84894e",
+              "leftValue": "={{ $json.store_authorized === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "0bd16362-9e1a-40d3-b787-18855978a1e1",
+      "name": "[COMERCIAL] Preparar politica",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const prepareGate=function prepareGate(packet){\n if(!packet||typeof packet!=='object')throw Error('COMMERCIAL_PACKET_REQUIRED');\n for(const key of ['fromMe','is_group','group'])if(packet[key]!==undefined&&typeof packet[key]!=='boolean')throw Error('COMMERCIAL_FLAGS_INVALID');\n if(packet.fromMe===true||packet.is_group===true||packet.group===true)return {original:packet,eligible:false,reason:'NOT_CUSTOMER_DIRECT_MESSAGE'};\n const instances=[packet.evolution_instance,packet.raw_instance,packet.instance].filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());\n const slugs=[packet.company,packet.business?.slug].filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());\n if(!instances.length||new Set(instances).size!==1||!slugs.length||new Set(slugs).size!==1)throw Error('COMMERCIAL_IDENTITY_REQUIRED');\n const jid=packet.remoteJid||packet.remote_jid;\n if(jid&&!/^55\\d{10,11}@s\\.whatsapp\\.net$/.test(jid))return {original:packet,eligible:false,reason:'UNVERIFIED_PERSONAL_PHONE'};\n const normalize=value=>{let p=String(value||'');if(!/^[+\\d\\s().-]+$/.test(p))throw Error('COMMERCIAL_PHONE_REQUIRED');p=p.replace(/\\D/g,'');if(/^\\d{10,11}$/.test(p))p='55'+p;if(!/^55\\d{10,11}$/.test(p))throw Error('COMMERCIAL_PHONE_REQUIRED');return p;};\n const canonical=p=>/^55\\d{2}9[6-9]\\d{7}$/.test(p)?p.slice(0,4)+p.slice(5):p;\n const phones=[packet.numero,packet.customer_phone].filter(v=>v!==undefined&&v!==null&&v!=='').map(normalize);\n if(!phones.length)throw Error('COMMERCIAL_PHONE_REQUIRED');\n const phone=phones[0];\n if(new Set(phones.map(canonical)).size!==1||jid&&canonical(jid.split('@')[0])!==canonical(phone))throw Error('COMMERCIAL_PHONE_IDENTITY_MISMATCH');\n return {original:packet,eligible:true,request:{action:'policy',instance:instances[0],company:slugs[0],customer_phone:phone}};\n};return [{json:prepareGate($input.first().json)}];"
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "3bbafeeb-95a9-4086-ad8e-f376191dfbbc",
+      "name": "[API COMERCIAL] Consultar politica",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://nexora01_nexora-catalogo-homologacao:3000/api/n8n/commercial",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.request }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "position": [
+        3200,
+        800
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "d095ad72-1f38-40a2-b9ef-99ec6401e4b7",
+      "name": "[COMERCIAL] Aplicar politica",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const applyPolicy=function applyPolicy(prepared,response){\n if(!prepared||!prepared.original)throw Error('COMMERCIAL_PREPARATION_REQUIRED');\n const valid=prepared.eligible===true&&response&&typeof response.bot_enabled==='boolean'&&['BOT','HUMAN'].includes(response.mode)&&response.bot_enabled===(response.mode==='BOT');\n if(prepared.eligible&&!valid)throw Error('COMMERCIAL_POLICY_INVALID');\n return {...prepared.original,commercial_bot_enabled:valid&&response.bot_enabled===true,commercial_policy:valid?response:{mode:'IGNORED',bot_enabled:false,reason:prepared.reason}};\n};return [{json:applyPolicy($('[COMERCIAL] Preparar politica').first(0).json,$input.first().json)}];"
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "2cf13127-3b39-4ad6-8c1b-e55a94a305eb",
+      "name": "[IF COMERCIAL] Bot permitido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b151527d-ddff-42dd-9934-c2b8f0422b2e",
+              "leftValue": "={{ $json.commercial_bot_enabled === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "5607c45a-f969-48ef-8fdf-a22d503d3281",
+      "name": "[COMERCIAL] Silencio humano",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e=$input.first().json;return [{json:{status:'NEXORA_HOMO_REAL_SILENCIO_COMERCIAL',empresa:e.company,mode:e.commercial_policy.mode,guard_claimed:false,envios_reais:0,envios_simulados:0}}];"
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "cd0cfd04-8c4d-4692-bdd7-365c2b322145",
+      "name": "[IF CATALOGO] Orcamento?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b9a93406-b572-4672-87f0-a478b4bd4cf1",
+              "leftValue": "={{ $json.orcamento_recebido === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "81b39df3-0735-4ab5-bca1-333704b338b8",
+      "name": "[DB HOMO] Conferir Orcamento",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\n\nSELECT EXISTS(SELECT 1 FROM solicitacoes_orcamento q JOIN catalogo_empresas e ON e.id=q.empresa_id\nWHERE e.slug=$1 AND e.n8n_instance=$2 AND q.referencia=$3 AND q.status IN ('novo','em_atendimento')\nAND regexp_replace(q.telefone,'[^0-9]','','g') IN ($4,CASE WHEN $4::text ~ '^55[0-9]{2}9[6-9][0-9]{7}$' THEN substring($4::text FROM 1 FOR 4)||substring($4::text FROM 6) ELSE $4 END)) AS referencia_verificada;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.company,$json.instance,$json.orcamento_ref,$json.cliente] }}"
+        }
+      },
+      "position": [
+        3200,
+        800
+      ]
+    },
+    {
+      "id": "2c387f73-1afd-4f11-8b81-eabbb0560777",
+      "name": "[CATALOGO] Resultado Orcamento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first().json,e=$('[CATALOGO] Identificar Referencia').first(0).json;if(typeof r.referencia_verificada!=='boolean')throw Error('QUOTE_REFERENCE_RESULT_INVALID');return [{json:{status:r.referencia_verificada?'NEXORA_HOMO_REAL_ORCAMENTO_VERIFICADO':'NEXORA_HOMO_REAL_ORCAMENTO_RECUSADO',empresa:e.company,referencia_verificada:r.referencia_verificada,guard_claimed:false,pedidos_criados_pelo_receptor:0,envios_reais:0,envios_simulados:0,limite:'Consulta de referencia; avisos permanecem na outbox desabilitada. Nao confirma venda nem reserva estoque.'}}];"
+      },
+      "position": [
+        3200,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "[EVOLUTION] Receber Savore HOMO": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Participantes e Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Participantes e Evento": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Recebimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Evento Permitido?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Preflight",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Evento Ignorado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] ACK Recebimento": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Evento Permitido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Preflight": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Entrada Mapeada",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Preflight Recusado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Entrada Mapeada": {
+      "main": [
+        [
+          {
+            "node": "[IF COMERCIAL] Saida da equipe?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Preflight Recusado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[CATALOGO] Identificar Referencia": {
+      "main": [
+        [
+          {
+            "node": "[IF CATALOGO] Orcamento?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Preflight Recusado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Contexto Existente": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Preflight Recusado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Guard": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Aguardar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Aguardar?": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Limitar Espera",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[HOMO] Decisao Atual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Limitar Espera": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Aguardar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Aguardar": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Reavaliar Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Reavaliar Guard": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Aguardar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Decisao Atual": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Processar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Processar?": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Roteador",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Ler Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Roteador": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Loja?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Loja?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Atualizar Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[IF HOMO] Menu?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Menu?": {
+      "main": [
+        [
+          {
+            "node": "[SIMULADO] Menu",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[IF HOMO] Humano?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Humano?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Ativar HUMAN",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Carregar Checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Carregar Checkout": {
+      "main": [
+        [
+          {
+            "node": "[CATALOGO] Restaurar Pedido",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[CATALOGO] Restaurar Pedido": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Vinculado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Vinculado?": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Ja Notificado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Ativar HUMAN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Ja Notificado?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Salvar Memoria Checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Salvar Memoria Checkout": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Confirmar Memoria",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Confirmar Memoria": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Reservar Aviso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Reservar Aviso": {
+      "main": [
+        [
+          {
+            "node": "[SIMULADO] Avisar Loja",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SIMULADO] Avisar Loja": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Marcar Aviso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Marcar Aviso": {
+      "main": [
+        [
+          {
+            "node": "[SIMULADO] Confirmar Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SIMULADO] Confirmar Cliente": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Atualizar Status": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Status Atualizado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Status Atualizado?": {
+      "main": [
+        [
+          {
+            "node": "[SIMULADO] Status Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SIMULADO] Status Cliente": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Ativar HUMAN": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Salvar HUMAN",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Salvar HUMAN": {
+      "main": [
+        [
+          {
+            "node": "[SIMULADO] Atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SIMULADO] Atendimento": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SIMULADO] Menu": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Concluir Guard": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Ler Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Registrar Falha": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Ler Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Ler Resultado": {
+      "main": [
+        [
+          {
+            "node": "[SAVORE] Resultado Seguro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Auditar Recebimento?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Auditar Recebimento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[HOMO] ACK Recebimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Diagnostico Recebimento": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Auditar Recebimento?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Auditar Recebimento": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] ACK Recebimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SAVORE] Evento Ignorado": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SAVORE] Preflight Recusado": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SAVORE] Resultado Seguro": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF HOMO] Auditar Resultado?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Auditar Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[SAVORE] Resultado Auditado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[HOMO] Diagnostico Final": {
+      "main": [
+        [
+          {
+            "node": "[IF HOMO] Auditar Resultado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Auditar Resultado": {
+      "main": [
+        [
+          {
+            "node": "[SAVORE] Resultado Auditado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF COMERCIAL] Saida da equipe?": {
+      "main": [
+        [
+          {
+            "node": "[API COMERCIAL] Observar equipe",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[IF COMERCIAL] Comando autorizado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[API COMERCIAL] Observar equipe": {
+      "main": [
+        [
+          {
+            "node": "[COMERCIAL] Resultado equipe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF COMERCIAL] Comando autorizado?": {
+      "main": [
+        [
+          {
+            "node": "[CATALOGO] Identificar Referencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[COMERCIAL] Preparar politica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[COMERCIAL] Preparar politica": {
+      "main": [
+        [
+          {
+            "node": "[API COMERCIAL] Consultar politica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[API COMERCIAL] Consultar politica": {
+      "main": [
+        [
+          {
+            "node": "[COMERCIAL] Aplicar politica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[COMERCIAL] Aplicar politica": {
+      "main": [
+        [
+          {
+            "node": "[IF COMERCIAL] Bot permitido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF COMERCIAL] Bot permitido?": {
+      "main": [
+        [
+          {
+            "node": "[CATALOGO] Identificar Referencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[COMERCIAL] Silencio humano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF CATALOGO] Orcamento?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Conferir Orcamento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Contexto Existente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[DB HOMO] Conferir Orcamento": {
+      "main": [
+        [
+          {
+            "node": "[CATALOGO] Resultado Orcamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[COMERCIAL] Resultado equipe": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[COMERCIAL] Silencio humano": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[CATALOGO] Resultado Orcamento": {
+      "main": [
+        [
+          {
+            "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "staticData": null,
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 360,
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveExecutionProgress": false
+  }
+}

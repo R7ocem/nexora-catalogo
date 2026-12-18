@@ -1,0 +1,21 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const {PGlite}=require('@electric-sql/pglite');
+(async()=>{const db=new PGlite(),checks=[];try{
+ for(const f of ['001_setup.sql','011_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8'));
+ for(const f of ['019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
+ await db.exec('TRUNCATE catalogo_empresas CASCADE;');await db.exec("INSERT INTO catalogo_empresas(id,nome,slug) VALUES(1,'Viva','viva-festas'),(2,'Savore','savore');INSERT INTO solicitacoes_orcamento(empresa_id,referencia,status) VALUES(1,'ORC-A','novo'),(2,'ORC-B','novo');");
+ const lib=await import(pathToFileURL(path.resolve('lib/quoteAttendance.mjs'))),source=fs.readFileSync('app/admin/orcamentos/status/route.js','utf8').replace(/^import .+;\r?\n/gm,'').replace('export async function POST','async function POST');
+ let user=null,trusted=true,connections=0;
+ const api=new Function('crypto','redirect','getPool','getCurrentUser','isTrustedAdminRequest','registerQuoteOutcome',source+';return {POST};')(crypto,url=>{throw Error('REDIRECT:'+url);},()=>({connect:async()=>{connections++;return{query:(...args)=>db.query(...args),release(){}};}}),async()=>user,()=>trusted,lib.registerQuoteOutcome);
+ const req=(values={})=>({formData:async()=>{const d=new FormData();for(const[k,v]of Object.entries({empresa_id:'1',referencia:'ORC-A',resultado:'sem_venda',motivo:'Cliente informou que desistiu',...values}))d.set(k,v);return d;}});
+ const state=ref=>db.query('SELECT status,resultado_por,receita_informada FROM solicitacoes_orcamento WHERE referencia=$1',[ref]).then(r=>r.rows[0]);
+ const check=async(name,fn)=>{await fn();checks.push(name);};
+ await check('Visitante não altera orçamento nem abre conexão',async()=>{const r=await api.POST(req());assert.equal(r.status,401);assert.equal(connections,0);assert.equal((await state('ORC-A')).status,'novo');});
+ user={id:11,empresa_id:1,papel:'empresa_admin'};
+ await check('Origem recusada não altera orçamento nem abre conexão',async()=>{trusted=false;const r=await api.POST(req());assert.equal(r.status,403);assert.equal(connections,0);trusted=true;});
+ await check('Operador de Viva não registra resultado de Savore com id forjado',async()=>{const r=await api.POST(req({empresa_id:'2',referencia:'ORC-B',papel:'nexora_admin'}));assert.equal(r.status,403);assert.equal((await state('ORC-B')).status,'novo');});
+ await check('Operador autorizado registra somente seu orçamento e ator vem da sessão',async()=>{await assert.rejects(()=>api.POST(req({actor:'99',resultado_por:'99'})),/REDIRECT:\/admin\/orcamentos\?slug=viva-festas$/);assert.equal((await state('ORC-A')).status,'sem_venda');assert.equal((await state('ORC-A')).resultado_por,'11');assert.equal((await state('ORC-B')).status,'novo');});
+ await check('Venda inválida é revertida e não registra receita',async()=>{user={id:22,empresa_id:2,papel:'empresa_admin'};await assert.rejects(()=>api.POST(req({empresa_id:'2',referencia:'ORC-B',resultado:'venda_registrada',valor:'0'})),/erro=registro/);assert.equal((await state('ORC-B')).status,'novo');assert.equal((await state('ORC-B')).receita_informada,null);});
+ await check('Somente sessão global Nexora pode operar outra empresa',async()=>{user={id:33,empresa_id:1,papel:'nexora_admin'};await assert.rejects(()=>api.POST(req({empresa_id:'2',referencia:'ORC-B'})),/REDIRECT:\/admin\/orcamentos\?slug=savore$/);assert.equal((await state('ORC-B')).status,'sem_venda');assert.equal((await state('ORC-B')).resultado_por,'33');});
+ console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'actual quote admin POST authorization, tenant boundaries and rollback'}));
+}finally{await db.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

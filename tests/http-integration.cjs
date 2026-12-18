@@ -1,0 +1,53 @@
+// Executar somente no ambiente CI descartável, com PostgreSQL separado e servidor compilado.
+const fs=require('node:fs'),assert=require('node:assert/strict'),{Pool}=require('pg');
+const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
+(async()=>{
+ const raw=process.env.DATABASE_URL,u=new URL(raw||'http://invalid');
+ if(u.hostname!=='nexora-test-db'||u.pathname!=='/nexora_ci'||u.username!=='nexora_test'||process.env.NEXORA_CI_ISOLATED!=='true')throw Error('CI_DATABASE_RECUSADO');
+ const base=process.env.NEXORA_CI_APP_URL;
+ if(base!=='http://nexora-candidate:3000')throw Error('CI_APP_RECUSADO');
+ const pool=new Pool({connectionString:raw}),checks=[];
+ try{
+  assert.equal((await pool.query('SELECT current_database() db')).rows[0].db,'nexora_ci');
+  for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql'])await pool.query(fs.readFileSync('/fixtures/sql/'+f,'utf8'));
+  // Os guards de produção permanecem intactos nos arquivos; o fixture é autorizado só após identidade CI exata acima.
+  for(const f of ['019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql'])await pool.query(fs.readFileSync('/fixtures/sql/'+f,'utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
+  await pool.query('TRUNCATE catalogo_empresas CASCADE;');
+  await pool.query("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,n8n_next_order_number,whatsapp,n8n_kitchen_whatsapp) VALUES(1,'Savore TESTE','savore','savoregourmet',77,'5511999991859','5511999991859'),(2,'Viva TESTE','viva-festas','vivafestas',77,'5511999991859','5511999991859');INSERT INTO catalogo_produtos(id,empresa_id,codigo,nome,preco,track_stock,stock_quantity) VALUES(1,1,'IGUAL','Brownie teste',12,true,10),(2,2,'IGUAL','Balao teste',20,true,10),(3,1,'ULTIMO','Ultima unidade',8,true,1),(4,2,'MINIMO','Servico a partir de',100,false,0);UPDATE catalogo_produtos SET tipo_preco='a_partir_de' WHERE id=4;");
+  const request=async(path,options)=>{const r=await fetch(base+path,{...options,signal:AbortSignal.timeout(10000)});return{status:r.status,body:await r.json()};};
+  const post=body=>request('/api/catalog/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const body=(company,key,product,extra={})=>({company,client_order_key:key,customer_phone:'5511999992725',customer_name:'Cliente CI',delivery_type:'retirada',payment:'pix',items:[{product_id:product,quantity:1}],...extra});
+  const check=async(name,fn)=>{await fn();checks.push(name);};let a,b,quote;
+  await check('HTTP real: contexto separa empresas e recusa identificadores conflitantes',async()=>{
+   for(const slug of ['savore','viva-festas']){const r=await request('/api/n8n/catalog-context?slug='+slug,{headers:{authorization:'Bearer LOCAL-CI-READ-TOKEN'}});assert.equal(r.status,200);assert.equal(r.body.business.slug,slug);assert.equal(r.body.products.length,2);assert(r.body.products.every(p=>slug==='savore'?p.name.includes('Brownie')||p.name.includes('Ultima'):p.name.includes('Balao')||p.name.includes('Servico')));}
+   const r=await request('/api/n8n/catalog-context?slug=viva-festas&instance=savoregourmet',{headers:{authorization:'Bearer LOCAL-CI-READ-TOKEN'}});assert.equal(r.status,409);assert(!r.body.business);
+  });
+  await check('6 checkouts simultâneos da mesma chave criam um pedido e baixam uma unidade',async()=>{
+   const r=await Promise.all(Array.from({length:6},()=>post(body('savore','MESMA-CHAVE',1))));assert(r.every(x=>x.status===200));assert.equal(new Set(r.map(x=>x.body.order.pedido_id)).size,1);assert.equal(r.filter(x=>!x.body.duplicate).length,1);a=r[0].body.order;
+   assert.equal((await pool.query('SELECT stock_quantity FROM catalogo_produtos WHERE id=1')).rows[0].stock_quantity,9);assert.equal((await pool.query("SELECT count(*)::int n FROM pedidos WHERE company='savore'")).rows[0].n,1);
+  });
+  await check('Mesmo cliente, chave, código e número77 em Viva continuam separados de Savore',async()=>{
+   const r=await post(body('viva-festas','MESMA-CHAVE',2));assert.equal(r.status,200);b=r.body.order;assert.notEqual(a.pedido_id,b.pedido_id);assert.equal(a.numero_sequencial,77);assert.equal(b.numero_sequencial,77);assert.equal(a.total,12);assert.equal(b.total,20);
+  });
+  await check('Chaves diferentes concorrendo pela última unidade não vendem estoque negativo',async()=>{
+   const r=await Promise.all(Array.from({length:4},(_,i)=>post(body('savore','LAST-'+i,3))));assert.equal(r.filter(x=>x.status===200).length,1);assert.equal(r.filter(x=>x.status===400&&x.body.error==='out_of_stock').length,3);assert.equal((await pool.query('SELECT stock_quantity FROM catalogo_produtos WHERE id=3')).rows[0].stock_quantity,0);
+  });
+  await check('Lock de Savore não impede checkout de Viva em outra conexão PostgreSQL',async()=>{
+   const held=await pool.connect();try{await held.query('BEGIN');await held.query('SELECT id FROM catalogo_empresas WHERE id=1 FOR UPDATE');const r=await post(body('viva-festas','INDEPENDENTE',2));assert.equal(r.status,200);assert.equal(r.body.order.company,'viva-festas');}finally{await held.query('ROLLBACK');held.release();}
+  });
+  await check('HTTP real: outro cliente não recebe dados da chave já usada',async()=>{const r=await post(body('savore','MESMA-CHAVE',1,{customer_phone:'5511888881859'}));assert.equal(r.status,409);assert(!r.body.order);});
+  await check('Orçamento concorrente é único, prepara2avisos e preserva pedidos/estoque/numeração',async()=>{
+   const snapshot=async()=>(await pool.query("SELECT jsonb_build_object('orders',(SELECT count(*) FROM pedidos),'stock',(SELECT jsonb_agg(stock_quantity ORDER BY id) FROM catalogo_produtos),'numbers',(SELECT jsonb_agg(n8n_next_order_number ORDER BY id) FROM catalogo_empresas)) v")).rows[0].v;
+   const before=await snapshot(),r=await Promise.all(Array.from({length:4},()=>post(body('viva-festas','QUOTE-ONE',4))));assert.equal(new Set(r.map(x=>x.body.quote?.referencia)).size,1);assert(r.every(x=>x.body.kind==='quote'));quote=r[0].body.quote;assert.equal(quote.valor_minimo,100);assert.deepEqual(await snapshot(),before);assert.equal((await pool.query('SELECT count(*)::int n FROM solicitacoes_orcamento')).rows[0].n,1);assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_commercial_outbox')).rows[0].n,2);
+  });
+  const commercial=data=>request('/api/n8n/commercial',{method:'POST',headers:{'Content-Type':'application/json','x-nexora-commercial-secret':secret},body:JSON.stringify(data)});
+  await check('Webhook HTTP autenticado observa equipe sem9, pausa120min apenas na Viva',async()=>{
+   const r=await commercial({event:'messages.upsert',instance:'vivafestas',data:{key:{fromMe:true,id:'HUMAN-CI-1',remoteJid:'551199992725@s.whatsapp.net'},messageTimestamp:Math.floor(Date.now()/1000)}});assert.equal(r.status,200);assert.equal(r.body.kind,'HUMAN_ATTENDANCE');
+   const p=await commercial({action:'policy',instance:'vivafestas',customer_phone:'5511999992725'});assert.equal(p.body.mode,'HUMAN');assert.equal(p.body.bot_enabled,false);
+   const other=await commercial({action:'policy',instance:'savoregourmet',customer_phone:'5511999992725'});assert.equal(other.body.mode,'BOT');
+   const q=(await pool.query('SELECT status,silencio_ate,ultima_humana_em FROM solicitacoes_orcamento WHERE referencia=$1',[quote.referencia])).rows[0];assert.equal(q.status,'em_atendimento');assert.equal(new Date(q.silencio_ate)-new Date(q.ultima_humana_em),120*60000);assert((await pool.query('SELECT status FROM nexora_commercial_outbox')).rows.every(m=>m.status==='CANCELLED'));
+  });
+  await check('Scheduler HTTP não envia mensagens enquanto empresas estão desabilitadas',async()=>{const r=await commercial({action:'tick'});assert.equal(r.status,200);assert.deepEqual(r.body.results,[]);assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_commercial_outbox WHERE provider_message_id IS NOT NULL')).rows[0].n,0);});
+  console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled HTTP server and real isolated PostgreSQL; concurrent checkouts and tenant isolation; no WhatsApp'}));
+ }finally{await pool.end();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
