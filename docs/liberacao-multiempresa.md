@@ -24,7 +24,13 @@ O endpoint `POST /api/n8n/commercial` exige uma credencial de escrita separada, 
 
 O dispatcher usa `EVOLUTION_API_URL` e `EVOLUTION_API_KEY` do servidor e a instância da empresa no banco. Reserva a mensagem em transação antes do HTTP, confere conexão e revalida atendimento antes do POST. Aceite exige MID, `fromMe` e destinatário corretos. Timeout, queda do worker ou confirmação incerta ficam em `REVIEW`, sem retry automático. `ACCEPTED` significa aceite pela API; a entrega precisa de ACK ou confirmação do destinatário.
 
-Todas as outras saídas automáticas do sistema precisam integrar o mesmo registro de MIDs e consultar a política humana. O export legado de recuperação de carrinho não deve ser ativado em paralelo, pois não possui essas proteções. Ainda falta ligar e validar este adaptador no receptor comum do n8n; a implementação do endpoint, isoladamente, não substitui essa validação.
+Todas as outras saídas automáticas do sistema precisam integrar o mesmo registro de MIDs e consultar a política humana. O export legado de recuperação de carrinho não deve ser ativado em paralelo, pois não possui essas proteções. Ele foi despublicado em 16/12 após preservar uma cópia de retorno; a recuperação comercial nova permanece desabilitada.
+
+O receptor comum recebeu entrada Evolution real da Viva Festas em homologação. Respostas humanas reais renovaram a pausa de 120 minutos e a mensagem posterior do cliente foi silenciada antes do Guard, sem afetar a Savore. Isso valida esse percurso na Viva; o perfil Savore ainda precisa da mesma conferência com seus participantes. Respostas de menu e pedido continuam simuladas.
+
+O controle antigo de conversa pode continuar em HUMAN mesmo quando a política comercial volta a BOT. A migração `021_commercial_guard_timeout.sql` acrescenta `nexora_guard_enter_commercial(jsonb,text)` para reconciliar somente uma pausa comercial documentada e vencida. Ela requer as tabelas e funções do Guard já instalado; não substitui nem reaplica sua migração base. O wrapper preserva bloqueios manuais, pedidos mais recentes de atendimento e trabalho com resultado incerto. Pedidos, itens, valores, estoque e resultado da negociação não são alterados.
+
+O receptor precisa chamar esse wrapper tanto na primeira decisão quanto na reavaliação após espera. Se a equipe responder durante a espera, somente a mensagem ainda QUEUED, sem proprietário, é marcada como ignorada; execuções PROCESSING e REVIEW permanecem protegidas. Depois do prazo, uma mensagem ainda na própria fila pode retomar sem ficar presa por causa de si mesma. A instalação do SQL isolada não substitui essa ligação no n8n. O término do silêncio não registra perda ou venda.
 
 ## Verificação e implantação
 
