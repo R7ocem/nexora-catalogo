@@ -12,7 +12,7 @@ const read=()=>db.query("SELECT mode,bot_enabled,state FROM n8n_conversations WH
 const memory=()=>db.query('SELECT * FROM memoria_comercial WHERE session_id=$1',[session]).then(r=>r.rows[0]);
 const check=async(name,fn)=>{await seed();await fn();checks.push(name);};
 async function seed(){
- await db.exec('TRUNCATE n8n_guard_inbox,n8n_conversations,n8n_conversation_events,memoria_comercial,solicitacoes_orcamento,nexora_commercial_outbox,pedidos RESTART IDENTITY CASCADE;');
+ await db.exec('TRUNCATE nexora_outgoing_observations,nexora_automation_intents,n8n_guard_inbox,n8n_conversations,n8n_conversation_events,memoria_comercial,solicitacoes_orcamento,nexora_commercial_outbox,pedidos RESTART IDENTITY CASCADE;');
  await db.query("INSERT INTO memoria_comercial(session_id,user_id,company,precisa_humano,lead_stage,updated_at,pedido_atual) VALUES($1,$2,'viva-festas',true,'aguardando_atendimento_humano',now()-interval '4 hours','{\"itens\":[{\"nome\":\"Item ficticio\",\"quantidade\":3}]}')",[session,customer]);
  await enter(false);
  await db.exec("UPDATE n8n_conversations SET human_since=now()-interval '4 hours',updated_at=now()-interval '4 hours';");
@@ -30,6 +30,7 @@ async function seed(){
  INSERT INTO nexora_commercial_settings VALUES(101,120),(202,120);`);
  await db.exec(fs.readFileSync(path.join(__dirname,'fixtures/guard-control.sql'),'utf8'));
  await db.exec(fs.readFileSync(path.join(__dirname,'fixtures/guard-v12.sql'),'utf8'));
+ await db.exec(fs.readFileSync('sql/022_automated_message_origin.sql','utf8').replaceAll('current_database()',"'nexora_multiempresas_homologacao'"));
  const sql=fs.readFileSync('sql/021_commercial_guard_timeout.sql','utf8').replaceAll('current_database()',"'nexora_multiempresas_homologacao'");
  await db.exec(sql);
  const {commercialBotPolicy}=await import(pathToFileURL(path.resolve('lib/quoteAttendance.mjs')));
@@ -123,6 +124,22 @@ async function seed(){
   const before=(await db.query('SELECT * FROM pedidos')).rows,item=(await memory()).pedido_atual;await enter();
   assert.equal((await memory()).lead_stage,'aguardando_aceite_loja');assert.equal((await memory()).pedido_id,'CAT-LAB-KEEP');
   assert.deepEqual((await memory()).pedido_atual,item);assert.deepEqual((await db.query('SELECT * FROM pedidos')).rows,before);
+ });
+ await check('Resposta humana documentada sem orcamento tambem pode expirar a pausa',async()=>{
+  await db.exec('TRUNCATE solicitacoes_orcamento');
+  await db.query("INSERT INTO nexora_outgoing_observations(empresa_id,message_id,destination,occurred_at,status,quiet_until) VALUES(202,'PLAIN-HUMAN',$1,now()-interval '121 minutes','HUMAN',now()-interval '1 minute')",[customer]);
+  assert.equal((await enter()).session_guard.action,'PROCESS');assert.equal((await memory()).precisa_humano,false);
+ });
+ await check('Novo silencio humano sem orcamento permanece protegido',async()=>{
+  await db.exec('TRUNCATE solicitacoes_orcamento');
+  await db.query("INSERT INTO nexora_outgoing_observations(empresa_id,message_id,destination,occurred_at,status,quiet_until) VALUES(202,'RECENT-HUMAN',$1,now(),'HUMAN',now()+interval '120 minutes')",[customer]);
+  assert.equal((await enter()).session_guard.action,'IGNORE_HUMAN_MODE');assert.equal((await memory()).precisa_humano,true);
+ });
+ await check('Origem incerta surgida depois da politica HTTP bloqueia Guard ainda em BOT',async()=>{
+  await db.exec("UPDATE n8n_conversations SET mode='BOT',bot_enabled=true,state='ORDER';UPDATE memoria_comercial SET precisa_humano=false,lead_stage='menu_principal'");
+  await db.query("INSERT INTO nexora_automation_intents(empresa_id,destination,purpose,source_key) VALUES(202,$1,'BOT_REPLY','RACE-PENDING')",[customer]);
+  await db.query("INSERT INTO n8n_guard_inbox(business_id,message_id,customer_phone,session_id,status) VALUES('202','ORIGIN-WAIT',$1,$2,'QUEUED')",[customer,session]);
+  assert.equal((await enter(true,{message_id:'ORIGIN-WAIT'})).session_guard.action,'IGNORE_HUMAN_MODE');assert.equal((await db.query("SELECT status FROM n8n_guard_inbox WHERE message_id='ORIGIN-WAIT'")).rows[0].status,'IGNORED');
  });
  console.log(JSON.stringify({status:'PASS_LOCAL_PGLITE_NOT_NATIVE',checks:checks.length,results:checks,real_database:0,real_http:0,real_whatsapp:0}));
 }finally{await db.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

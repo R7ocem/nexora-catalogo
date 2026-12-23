@@ -29,6 +29,7 @@ DECLARE
  memory_count INTEGER := 0;
  conversation_count INTEGER := 0;
  result JSONB;
+ origin_uncertain BOOLEAN := false;
 BEGIN
  -- O Guard original continua decidindo erros, comandos, dedupe e locks.
  -- Nenhuma reconciliacao pode preceder a validacao da identidade da entrada.
@@ -62,11 +63,18 @@ BEGIN
  SELECT max(q.ultima_humana_em),max(q.silencio_ate) INTO last_human,quiet_until
  FROM solicitacoes_orcamento q WHERE q.empresa_id=company_id AND q.telefone=ANY(aliases);
 
- IF quiet_until>now() THEN
+ -- A migracao de origem e exigida no novo deployment; manter compatibilidade com o Guard legado.
+ IF to_regprocedure('public.nexora_outgoing_origin_pending(integer,text[],bigint,bigint)') IS NOT NULL THEN
+  EXECUTE 'SELECT nexora_outgoing_origin_pending($1,$2,NULL,NULL)' INTO origin_uncertain USING company_id,aliases;
+  EXECUTE 'SELECT greatest($1,max(occurred_at)),greatest($2,max(quiet_until)) FROM nexora_outgoing_observations WHERE empresa_id=$3 AND destination=ANY($4) AND status=''HUMAN'''
+   INTO last_human,quiet_until USING last_human,quiet_until,company_id,aliases;
+ END IF;
+
+ IF quiet_until>now() OR origin_uncertain THEN
   -- Revalidacao local se uma resposta humana chegou depois da consulta HTTP.
   -- Uma mensagem ainda na fila nao pode bloquear a conversa depois do prazo.
   -- Nunca alterar PROCESSING/REVIEW nem o trabalho de outro proprietario.
-  UPDATE n8n_guard_inbox SET status='IGNORED',reason='COMMERCIAL_HUMAN_ACTIVE',
+  UPDATE n8n_guard_inbox SET status='IGNORED',reason=CASE WHEN origin_uncertain THEN 'OUTGOING_ORIGIN_UNCERTAIN' ELSE 'COMMERCIAL_HUMAN_ACTIVE' END,
    updated_at=now(),expires_at=now()+interval '48 hours'
   WHERE business_id=company_id::text AND customer_phone=customer
    AND session_id=p->>'session_id' AND message_id=p->>'message_id'

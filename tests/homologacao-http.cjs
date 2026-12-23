@@ -8,9 +8,11 @@ const bank='nexora_multiempresas_homologacao';
   const admin=new Pool({connectionString:u.href});try{await admin.query('CREATE DATABASE '+bank);}finally{await admin.end();}
   u.pathname='/'+bank;const pool=new Pool({connectionString:u.href});
   try{
-   for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql','019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql'])await pool.query(fs.readFileSync('/fixtures/sql/'+f,'utf8'));
-   // Stubs de identidade do Guard somente no fixture vazio do CI. Não simulam processamento n8n.
-   await pool.query("CREATE FUNCTION nexora_guard_enter(jsonb,text) RETURNS boolean LANGUAGE sql AS 'SELECT true';CREATE FUNCTION nexora_guard_handoff(jsonb,text) RETURNS boolean LANGUAGE sql AS 'SELECT true';CREATE FUNCTION nexora_guard_finish(text,text,boolean) RETURNS boolean LANGUAGE sql AS 'SELECT true';TRUNCATE catalogo_empresas CASCADE;");
+   for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql','019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql','022_automated_message_origin.sql'])await pool.query(fs.readFileSync('/fixtures/sql/'+f,'utf8'));
+   // Guard real somente no fixture vazio e descartavel do CI.
+   for(const f of ['receiver-memory.sql','guard-control.sql','guard-v12.sql'])await pool.query(fs.readFileSync('/fixtures/tests/fixtures/'+f,'utf8'));
+   await pool.query(fs.readFileSync('/fixtures/sql/021_commercial_guard_timeout.sql','utf8'));
+   await pool.query('TRUNCATE catalogo_empresas CASCADE;');
    await pool.query("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,whatsapp,n8n_kitchen_whatsapp,n8n_pix_key,n8n_pix_holder) VALUES(1,'Savore CI','savore','savoregourmet','5511888881111','5511888881111','PIX-COMERCIAL-NAO-EXIBIR','TITULAR-COMERCIAL'),(2,'Viva CI','viva-festas','vivafestas','5511888882222','5511888882222','PIX-COMERCIAL-NAO-EXIBIR','TITULAR-COMERCIAL');INSERT INTO catalogo_produtos(id,empresa_id,codigo,nome,preco,tipo_preco) VALUES(1,1,'HOMO','Brownie CI',12,'fixo'),(2,2,'HOMO','Balao CI',20,'fixo'),(3,2,'ORC','Servico CI',100,'a_partir_de');");
   }finally{await pool.end();}
   console.log('HOMO_CI_FIXTURE_PREPARADO');return;
@@ -32,6 +34,16 @@ const bank='nexora_multiempresas_homologacao';
  await check('Orçamento HTTP prepara avisos apenas para participantes de teste',async()=>{
   const r=await request('/api/catalog/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({company:'viva-festas',client_order_key:'HOMO-QUOTE',customer_phone:'5511999992725',customer_name:'Cliente CI',delivery_type:'retirada',items:[{product_id:3,quantity:1}]})});assert.equal(r.status,201);assert.equal(r.body.kind,'quote');
   u.pathname='/'+bank;const pool=new Pool({connectionString:u.href});try{const m=(await pool.query('SELECT kind,destination FROM nexora_commercial_outbox ORDER BY id')).rows;assert.equal(m.length,2);assert.equal(m.find(m=>m.kind==='QUOTE_STORE').destination,'5511999991859');assert.equal(m.find(m=>m.kind==='QUOTE_ACK').destination,'5511999992725');}finally{await pool.end();}
+ });
+ await check('Gateway HTTP central valida Guard real e executa somente simulacao explicita',async()=>{
+  u.pathname='/'+bank;const pool=new Pool({connectionString:u.href});try{
+   const phone='5511999992725',source='HOMO-GATEWAY-SOURCE',owner='HOMO-GATEWAY-OWNER';
+   const p={business_id:'1',company:'savore',numero:phone,user_id:phone,session_id:phone+'_savoregourmet',raw_instance:'savoregourmet',evolution_instance:'savoregourmet',source_verified:true,is_direct_message:true,has_supported_message:true,fromMe:false,event_type:'messages.upsert',store_authorized:false,message_id:source,mensagem:'menu'};
+   await pool.query('SELECT nexora_guard_enter($1::jsonb,$2)',[JSON.stringify(p),owner]);
+   const r=await request('/api/n8n/commercial',{method:'POST',headers:{'Content-Type':'application/json','x-nexora-commercial-secret':'CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000'},body:JSON.stringify({action:'guard_replies',company:'savore',instance:'savoregourmet',owner,source_message_id:source,dry_run:true,reply_type:'menu',replies:[{reply_kind:'BOT_MENU',text:'Simulacao CI sem WhatsApp',part:0}]})});
+   assert.equal(r.status,200);assert.equal(r.body.results[0].kind,'SIMULATED');assert.equal(r.body.results[0].real_sends,0);assert.equal(r.body.results[0].simulated_sends,1);assert.equal(r.body.results[0].destination,phone);assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
+   await pool.query("SELECT nexora_guard_finish($1,'DONE',true)",[owner]);
+  }finally{await pool.end();}
  });
  console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled staging image and isolated PostgreSQL; test recipients and no commercial payment data; no WhatsApp'}));
 })().catch(e=>{console.error(e);process.exitCode=1;});

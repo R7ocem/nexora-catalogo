@@ -104,7 +104,7 @@
       "typeVersion": 2.6,
       "parameters": {
         "operation": "executeQuery",
-        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT e.id::text AS business_id,\n to_regprocedure('public.nexora_guard_enter(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_handoff(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_finish(text,text,boolean)') IS NOT NULL AND to_regclass('public.nexora_commercial_settings') IS NOT NULL\n AND NOT EXISTS(SELECT 1 FROM nexora_commercial_settings WHERE sends_enabled) AND to_regprocedure('public.nexora_guard_enter_commercial(jsonb,text)') IS NOT NULL AS guard_ok,\n NOT EXISTS(SELECT 1 FROM catalogo_empresas c CROSS JOIN LATERAL(VALUES(c.whatsapp),(c.n8n_kitchen_whatsapp)) n(v)\n WHERE (CASE WHEN length(regexp_replace(COALESCE(n.v,''),'[^0-9]','','g')) IN(10,11) THEN '55' ELSE '' END)||regexp_replace(COALESCE(n.v,''),'[^0-9]','','g') IN($1,CASE WHEN $3::boolean IS TRUE THEN NULL ELSE $2 END)) AS participantes_ok\n FROM catalogo_empresas e WHERE e.slug=$4 AND e.n8n_instance=$5 AND e.ativo AND NOT e.bloqueado;",
+        "query": "DO $savore_db$ BEGIN IF current_database()<>'nexora_multiempresas_homologacao' THEN\n RAISE EXCEPTION 'HOMO_BANCO_RECUSADO'; END IF; END $savore_db$;\nSELECT e.id::text AS business_id,\n to_regprocedure('public.nexora_guard_enter(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_handoff(jsonb,text)') IS NOT NULL\n AND to_regprocedure('public.nexora_guard_finish(text,text,boolean)') IS NOT NULL AND to_regclass('public.nexora_commercial_settings') IS NOT NULL\n AND NOT EXISTS(SELECT 1 FROM nexora_commercial_settings WHERE sends_enabled) AND to_regprocedure('public.nexora_guard_enter_commercial(jsonb,text)') IS NOT NULL AND to_regprocedure('public.nexora_outgoing_origin_pending(integer,text[],bigint,bigint)') IS NOT NULL AS guard_ok,\n NOT EXISTS(SELECT 1 FROM catalogo_empresas c CROSS JOIN LATERAL(VALUES(c.whatsapp),(c.n8n_kitchen_whatsapp)) n(v)\n WHERE (CASE WHEN length(regexp_replace(COALESCE(n.v,''),'[^0-9]','','g')) IN(10,11) THEN '55' ELSE '' END)||regexp_replace(COALESCE(n.v,''),'[^0-9]','','g') IN($1,CASE WHEN $3::boolean IS TRUE THEN NULL ELSE $2 END)) AS participantes_ok\n FROM catalogo_empresas e WHERE e.slug=$4 AND e.n8n_instance=$5 AND e.ativo AND NOT e.bloqueado;",
         "options": {
           "queryBatching": "single",
           "queryReplacement": "={{ [$('[HOMO] Participantes e Evento').first(0).json.cliente,$('[HOMO] Participantes e Evento').first(0).json.loja,$('[HOMO] Participantes e Evento').first(0).json.loja_autorizada_teste_simulado === true,$('[HOMO] Participantes e Evento').first(0).json.test_business.company,$('[HOMO] Participantes e Evento').first(0).json.test_business.instance] }}"
@@ -1257,6 +1257,77 @@
         3200,
         800
       ]
+    },
+    {
+      "id": "bd978bea-aca9-474c-9674-d9bb687dd194",
+      "name": "[API SAIDA] Registro comum e simulacao",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        1200
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "http://nexora01_nexora-catalogo-homologacao:3000/api/n8n/commercial",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e=$('[HOMO] Entrada Mapeada').first(0).json,s=$json;\n const kind=(type,index)=>({menu:'BOT_MENU',pedido_loja:'STORE_NOTICE',confirmacao_cliente:'BOT_REPLY',status_pedido:'ORDER_STATUS',atendimento_humano:index===0?'BOT_HANDOFF_ACK':'STORE_NOTICE'})[type];\n return {action:'guard_replies',instance:e.instance,company:e.company,owner:'multiempresas-homo:'+String($execution.id),source_message_id:e.message_id,dry_run:true,reply_type:s.tipo,\n replies:(s.mensagens||[]).map((m,index)=>({reply_kind:kind(s.tipo,index),text:m.text,part:index,...(s.tipo==='status_pedido'?{order_id:$('[DB HOMO] Contexto Existente').first(0).json.pedido_id}:{})}))}; })() }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "7cd71d83-a7ad-4df4-8d1f-b61dd19e08dd",
+      "name": "[SAIDA] Conferir simulacao central",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3900,
+        1200
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "jsCode": "const r=$input.first()?.json;\nconst names={pedido_loja:'[SIMULADO] Avisar Loja',confirmacao_cliente:'[SIMULADO] Confirmar Cliente',status_pedido:'[SIMULADO] Status Cliente',atendimento_humano:'[SIMULADO] Atendimento',menu:'[SIMULADO] Menu'};\nif(r?.kind!=='REPLIES_RESULT'||!names[r.reply_type]||!Array.isArray(r.results))throw Error('HOMO_REPLY_GATEWAY_INVALID');\nconst original=$(names[r.reply_type]).first(0).json,expected=original.mensagens||[],canonical=p=>{p=String(p||'').replace(/\\D/g,'');return /^55\\d{2}9[6-9]\\d{7}$/.test(p)?p.slice(0,4)+p.slice(5):p;};\nif(r.results.length!==expected.length||r.results.some((x,i)=>x.kind!=='SIMULATED'||x.accepted!==false||x.real_sends!==0||x.simulated_sends!==1||canonical(x.destination)!==canonical(expected[i].number)))throw Error('HOMO_REPLY_GATEWAY_NOT_SIMULATED_OR_WRONG_RECIPIENT');\nreturn [{json:original}];"
+      }
+    },
+    {
+      "id": "a9113e3b-08ef-4319-b2d6-a90c9b442f22",
+      "name": "[IF SAIDA] Aviso da loja?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4200,
+        1200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a08346be-6e09-4a56-93ec-146aa6028082",
+              "leftValue": "={{ $json.tipo === 'pedido_loja' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
     }
   ],
   "connections": {
@@ -1704,7 +1775,7 @@
       "main": [
         [
           {
-            "node": "[DB HOMO] Marcar Aviso",
+            "node": "[API SAIDA] Registro comum e simulacao",
             "type": "main",
             "index": 0
           }
@@ -1740,7 +1811,7 @@
       "main": [
         [
           {
-            "node": "[DB HOMO] Concluir Guard",
+            "node": "[API SAIDA] Registro comum e simulacao",
             "type": "main",
             "index": 0
           }
@@ -1794,7 +1865,7 @@
       "main": [
         [
           {
-            "node": "[DB HOMO] Concluir Guard",
+            "node": "[API SAIDA] Registro comum e simulacao",
             "type": "main",
             "index": 0
           }
@@ -1848,7 +1919,7 @@
       "main": [
         [
           {
-            "node": "[DB HOMO] Concluir Guard",
+            "node": "[API SAIDA] Registro comum e simulacao",
             "type": "main",
             "index": 0
           }
@@ -1866,7 +1937,7 @@
       "main": [
         [
           {
-            "node": "[DB HOMO] Concluir Guard",
+            "node": "[API SAIDA] Registro comum e simulacao",
             "type": "main",
             "index": 0
           }
@@ -2187,6 +2258,60 @@
         [
           {
             "node": "[HOMO] Diagnostico Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[API SAIDA] Registro comum e simulacao": {
+      "main": [
+        [
+          {
+            "node": "[SAIDA] Conferir simulacao central",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[SAIDA] Conferir simulacao central": {
+      "main": [
+        [
+          {
+            "node": "[IF SAIDA] Aviso da loja?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Registrar Falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF SAIDA] Aviso da loja?": {
+      "main": [
+        [
+          {
+            "node": "[DB HOMO] Marcar Aviso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[DB HOMO] Concluir Guard",
             "type": "main",
             "index": 0
           }

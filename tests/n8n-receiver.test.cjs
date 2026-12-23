@@ -12,7 +12,7 @@ function configure(w,p){
 }
 const cliente='5511999990001',loja='5511999990002',instancia='5511999990009',foreign='5511999990003';
 const canonical={savore:'savoregourmet','viva-festas':'vivafestas'},db=new PGlite(),checks=[];
-let seq=0,lib,parseOutgoing,lastOutputs,lastHTTP=[];
+let seq=0,lib,replyGateway,parseOutgoing,lastOutputs,lastHTTP=[];
 const event=(text='NEXORAHOMO',opts={})=>({headers:{authorization:'PRIVACY_SENTINEL'},body:{apikey:'PRIVACY_SENTINEL',event:'MESSAGES_UPSERT',instance:'nexora-teste',...opts.body,data:{key:{id:opts.id||'LAB-'+(++seq),remoteJid:(opts.phone||cliente)+'@s.whatsapp.net',fromMe:false,...opts.key},message:{conversation:text},pushName:'PRIVACY_SENTINEL',messageTimestamp:Math.floor(Date.now()/1000)}}});
 const check=async(name,fn)=>{await fn();checks.push({name,result:'PASS'});};
 async function run(company,payload,options={}){
@@ -40,7 +40,11 @@ async function run(company,payload,options={}){
     const body=value(n.parameters.jsonBody,items);lastHTTP.push(body);
     assert(!JSON.stringify(body).includes('PRIVACY_SENTINEL'));assert.equal(n.retryOnFail,false);
     if(options.httpFailure)throw Error('HTTP_UNAVAILABLE_TEST');
-    if(options.badPolicy&&body.action==='policy'){out=[{json:{mode:'BOT',bot_enabled:'true'}}];}
+    if(body.action==='guard_replies'){
+ const pool={connect:async()=>({query:(...args)=>db.query(...args),release(){}})};
+ const env={NEXORA_HOMOLOGACAO:'true',DATABASE_URL:'postgres://fake@ci/'+DB,AUTH_SECRET:'A'.repeat(64),N8N_CATALOG_TOKEN:'B'.repeat(64),HOMO_WHATSAPP_DESTINO:instancia,HOMO_CLIENTE_WHATSAPP:cliente,HOMO_LOJA_WHATSAPP:loja};
+ out=[{json:await replyGateway.dispatchGuardReplies(pool,body,{env,fetchImpl:async()=>{throw Error('REAL_HTTP_FORBIDDEN');}})}];
+ }else if(options.badPolicy&&body.action==='policy'){out=[{json:{mode:'BOT',bot_enabled:'true'}}];}
     else{
      const identity=(await db.query('SELECT id,slug FROM catalogo_empresas WHERE n8n_instance=$1',[body.instance])).rows;
      assert.equal(identity.length,1);const c=identity[0];assert.equal(c.slug,company);if(body.company)assert.equal(body.company,company);
@@ -62,15 +66,15 @@ async function snapshot(){return (await db.query("SELECT jsonb_build_object('ord
 async function quote(company,suffix,phone=cliente){return (await db.query("INSERT INTO solicitacoes_orcamento(empresa_id,cliente,telefone,itens,status,referencia,client_order_key,valor_minimo) SELECT id,'Laboratorio',$2,'[]','novo',$3,$4,10 FROM catalogo_empresas WHERE slug=$1 RETURNING *",[company,phone,'ORC-LAB-'+suffix,'lab-'+suffix])).rows[0];}
 async function checkout(company,suffix){let sql=read('tests/fixtures/receiver-checkout.sql').replaceAll("'savore'","'"+company+"'").replaceAll("'savoregourmet'","'"+canonical[company]+"'").replaceAll("'_savore'","'_"+company+"'");return (await db.query(sql,['lab-'+suffix,'CAT-LAB-'+suffix,cliente,loja,true])).rows[0];}
 (async()=>{try{
- lib=await import(pathToFileURL(path.join(ROOT,'lib/quoteAttendance.mjs')));parseOutgoing=(await import(pathToFileURL(path.join(ROOT,'lib/commercialWebhook.mjs')))).companyOutgoingEvent;
- for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql','019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql'])await db.exec(read('sql/'+f).replaceAll('current_database()',"'"+DB+"'"));
+ lib=await import(pathToFileURL(path.join(ROOT,'lib/quoteAttendance.mjs')));replyGateway=await import(pathToFileURL(path.join(ROOT,'lib/guardReplyDispatcher.mjs')));parseOutgoing=(await import(pathToFileURL(path.join(ROOT,'lib/commercialWebhook.mjs')))).companyOutgoingEvent;
+ for(const f of ['001_setup.sql','011_inventory.sql','012_smart_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql','019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql','022_automated_message_origin.sql'])await db.exec(read('sql/'+f).replaceAll('current_database()',"'"+DB+"'"));
  await db.exec(read('tests/fixtures/receiver-memory.sql'));
  await db.exec(read('tests/fixtures/guard-control.sql'));await db.exec(read('tests/fixtures/guard-v12.sql'));
  await db.exec(read('sql/021_commercial_guard_timeout.sql').replaceAll('current_database()',"'"+DB+"'"));
  await db.exec("CREATE TABLE n8n_homologacao_webhook_audit(execution_id text PRIMARY KEY,received_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),summary jsonb NOT NULL CHECK(jsonb_typeof(summary)='object'))");
  await db.exec("TRUNCATE catalogo_empresas CASCADE; INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,n8n_next_order_number,whatsapp) VALUES(101,'Savore','savore','savoregourmet',115,'5511888880001'),(202,'Viva','viva-festas','vivafestas',77,'5511888880002'); INSERT INTO catalogo_produtos(empresa_id,codigo,nome,preco,track_stock,stock_quantity) VALUES(101,'P1','Produto A',12,true,100),(202,'P1','Produto B',12,true,100);");
  await check('Public profiles inactive and unbound; database refusal on every SQL; no real outbound endpoint',async()=>{
-  for(const company of Object.keys(canonical)){const w=build(company);assert.equal(w.active,false);assert(!w.nodes.filter(n=>n.type.endsWith('.postgres')).some(n=>n.credentials));assert.equal(w.nodes.filter(n=>n.type.endsWith('.httpRequest')).length,2);for(const n of w.nodes.filter(n=>n.type.endsWith('.httpRequest')))assert(n.parameters.url.endsWith(':3000/api/n8n/commercial'));}
+  for(const company of Object.keys(canonical)){const w=build(company);assert.equal(w.active,false);assert(!w.nodes.filter(n=>n.type.endsWith('.postgres')).some(n=>n.credentials));assert.equal(w.nodes.filter(n=>n.type.endsWith('.httpRequest')).length,3);for(const n of w.nodes.filter(n=>n.type.endsWith('.httpRequest')))assert(n.parameters.url.endsWith(':3000/api/n8n/commercial'));}
  });
  await check('Empty configuration does not touch database or API',async()=>{await run('savore',event(),{empty:true});assert(!lastOutputs.has('[DB HOMO] Auditar Recebimento'));assert.equal(lastHTTP.length,0);});
  for(const company of Object.keys(canonical)){
@@ -84,7 +88,7 @@ async function checkout(company,suffix){let sql=read('tests/fixtures/receiver-ch
   await check(company+': checkout restored once without order creation, stock decrement or counter increment',async()=>{const snap=await snapshot();const r=await run(company,event('Pedido NEXORA: '+p.pedido_id,{id:'SAME-CHECKOUT-MID'}));assert.equal(r.status,'NEXORA_HOMO_REAL_PEDIDO_INTEGRADO_OK');assert.equal(r.envios_simulados,2);assert.equal(r.total,24);const after=await snapshot();assert.deepEqual(after.stock,snap.stock);assert.deepEqual(after.items,snap.items);assert.deepEqual(after.counters,snap.counters);assert.equal(after.orders.length,snap.orders.length);const foreignBefore=snap.orders.filter(p=>p.company!==company),foreignAfter=after.orders.filter(p=>p.company!==company);assert.deepEqual(foreignAfter,foreignBefore);});
   await check(company+': duplicate message and new-MID repeated checkout do not renotify',async()=>{let r=await run(company,event('Pedido NEXORA: '+p.pedido_id,{id:'SAME-CHECKOUT-MID'}));assert.equal(r.action,'IGNORE_DUPLICATE');assert.equal(r.envios_simulados,0);r=await run(company,event('Pedido NEXORA: '+p.pedido_id));assert.equal(r.status,'NEXORA_HOMO_REAL_PEDIDO_JA_NOTIFICADO_OK');assert.equal(r.envios_simulados,0);});
   await check(company+': customer cannot execute store command',async()=>{await run(company,event('P'+p.numero_sequencial));assert(!lastOutputs.has('[DB HOMO] Preflight'));});
-  await check(company+': authorized store accepts only its scoped order',async()=>{const before=(await snapshot()).orders.filter(p=>p.company!==company);const r=await run(company,event(String(p.numero_sequencial),{phone:loja}));assert.equal(r.status,'NEXORA_HOMO_REAL_COMANDO_LOJA_OK');assert.equal(r.status_preparo,'em_preparo');assert.deepEqual((await snapshot()).orders.filter(p=>p.company!==company),before);assert.equal(lastHTTP.length,0);});
+  await check(company+': authorized store accepts only its scoped order',async()=>{const before=(await snapshot()).orders.filter(p=>p.company!==company);const r=await run(company,event(String(p.numero_sequencial),{phone:loja}));assert.equal(r.status,'NEXORA_HOMO_REAL_COMANDO_LOJA_OK');assert.equal(r.status_preparo,'em_preparo');assert.deepEqual((await snapshot()).orders.filter(p=>p.company!==company),before);assert.equal(lastHTTP.filter(x=>x.action==='policy').length,0);assert(lastHTTP.some(x=>x.action==='guard_replies'));});
  }
  const q1=await quote('savore','SAVORE-01'),q2=await quote('viva-festas','VIVA-01'),other=await quote('viva-festas','OTHER-01',foreign),snap=await snapshot();
  await check('Quote reference requires matching company, customer and one valid header; no order/stock/counter changes',async()=>{
@@ -105,6 +109,7 @@ async function checkout(company,suffix){let sql=read('tests/fixtures/receiver-ch
   const id=company==='savore'?101:202,session=cliente+'_'+canonical[company];
   await db.query("DELETE FROM n8n_guard_inbox WHERE business_id=$1",[String(id)]);
   await db.query("UPDATE solicitacoes_orcamento SET ultima_humana_em=now()-interval '121 minutes',silencio_ate=now()-interval '1 minute',status='em_atendimento' WHERE empresa_id=$1 AND telefone=$2",[id,cliente]);
+  await db.query("UPDATE nexora_outgoing_observations SET occurred_at=now()-interval '121 minutes',quiet_until=now()-interval '1 minute' WHERE empresa_id=$1 AND destination=$2 AND status='HUMAN'",[id,cliente]);
   await db.query("UPDATE n8n_conversations SET mode='HUMAN',bot_enabled=false,state='HUMAN',human_since=now()-interval '4 hours',updated_at=now()-interval '4 hours',processing_owner=NULL,processing_message_id=NULL,processing_until=NULL WHERE business_id=$1 AND customer_phone=$2",[String(id),cliente]);
   await db.query("UPDATE memoria_comercial SET precisa_humano=true,lead_stage='aguardando_atendimento_humano',updated_at=now()-interval '4 hours' WHERE session_id=$1",[session]);
   const qBefore=(await db.query('SELECT * FROM solicitacoes_orcamento ORDER BY id')).rows,snapBefore=await snapshot();

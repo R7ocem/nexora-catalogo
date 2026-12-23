@@ -5,6 +5,7 @@ const {PGlite}=require('@electric-sql/pglite');
  await db.exec('TRUNCATE catalogo_empresas CASCADE;');
  await db.exec(fs.readFileSync('sql/019_catalog_quote_checkout.sql','utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
  await db.exec(fs.readFileSync('sql/020_quote_attendance_outbox.sql','utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
+ await db.exec(fs.readFileSync('sql/022_automated_message_origin.sql','utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
  await db.exec("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,n8n_next_order_number) VALUES(1,'Viva Festas','viva-festas','vivafestas',80),(2,'Savore','savore','savoregourmet',113);");
  await db.exec("UPDATE catalogo_empresas SET whatsapp='5511999991859',n8n_kitchen_whatsapp='5511999991859';");
  const options=[{nome:'Numero',valores:['9','8']},{nome:'Cor',valores:['Branco','Azul']},{nome:'Tamanho',valores:['32','40']},{tipo:'combinacoes',combinacoes:[

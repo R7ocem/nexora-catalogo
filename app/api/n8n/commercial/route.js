@@ -2,13 +2,23 @@ import {getPool} from '../../../../lib/db';
 import {commercialAuthorized,companyOutgoingEvent} from '../../../../lib/commercialWebhook.mjs';
 import {observeCompanyMessage,commercialBotPolicy} from '../../../../lib/quoteAttendance.mjs';
 import {runCommercialDispatcher} from '../../../../lib/commercialDispatcher.mjs';
+import {dispatchGuardReply,dispatchGuardReplies} from '../../../../lib/guardReplyDispatcher.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export async function POST(request){
  // Credencial de escrita própria; o token de LEITURA do catálogo não autoriza este endpoint.
- if(!commercialAuthorized(request,process.env.NEXORA_COMMERCIAL_WEBHOOK_SECRET))return Response.json({error:'unauthorized'},{status:401});
+ const secret=process.env.NEXORA_COMMERCIAL_WEBHOOK_SECRET;
+ if(!secret||secret===process.env.N8N_CATALOG_TOKEN||secret===process.env.AUTH_SECRET||!commercialAuthorized(request,secret))return Response.json({error:'unauthorized'},{status:401});
  const body=await request.json().catch(()=>null);if(!body)return Response.json({error:'invalid_request'},{status:400});
  const pool=getPool();
+ if(body.action==='guard_reply'){
+  try{const result=await dispatchGuardReply(pool,body);return Response.json(result,{status:result.kind==='REVIEW'?503:result.kind==='SENDS_DISABLED'?409:200});}
+  catch(e){return Response.json({error:'commercial_reply_refused'},{status:/^reply_/.test(e?.message||'')?400:503});}
+ }
+ if(body.action==='guard_replies'){
+  try{const result=await dispatchGuardReplies(pool,body);const failed=result.results.some(r=>['REVIEW','SENDS_DISABLED','ORIGIN_UNCERTAIN'].includes(r.kind));return Response.json(result,{status:failed?503:200});}
+  catch(e){return Response.json({error:'commercial_replies_refused'},{status:/^reply_/.test(e?.message||'')?400:503});}
+ }
  if(body.action==='tick'){
   try{
    const companies=(await pool.query("SELECT c.id FROM catalogo_empresas c JOIN nexora_commercial_settings s ON s.empresa_id=c.id WHERE c.ativo AND NOT coalesce(c.bloqueado,false) AND s.sends_enabled ORDER BY c.id")).rows;

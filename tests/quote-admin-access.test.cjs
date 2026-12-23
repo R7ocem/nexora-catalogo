@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require(
 const {PGlite}=require('@electric-sql/pglite');
 (async()=>{const db=new PGlite(),checks=[];try{
  for(const f of ['001_setup.sql','011_inventory.sql','013_orders_panel.sql','016_n8n_multiempresa_base.sql','018_catalog_checkout.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8'));
- for(const f of ['019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
+ for(const f of ['019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql','022_automated_message_origin.sql'])await db.exec(fs.readFileSync('sql/'+f,'utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
  await db.exec('TRUNCATE catalogo_empresas CASCADE;');await db.exec("INSERT INTO catalogo_empresas(id,nome,slug) VALUES(1,'Viva','viva-festas'),(2,'Savore','savore');INSERT INTO solicitacoes_orcamento(empresa_id,referencia,status) VALUES(1,'ORC-A','novo'),(2,'ORC-B','novo');");
  const lib=await import(pathToFileURL(path.resolve('lib/quoteAttendance.mjs'))),source=fs.readFileSync('app/admin/orcamentos/status/route.js','utf8').replace(/^import .+;\r?\n/gm,'').replace('export async function POST','async function POST');
  let user=null,trusted=true,connections=0;

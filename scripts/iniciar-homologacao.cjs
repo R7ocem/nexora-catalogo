@@ -8,7 +8,7 @@ async function start(){
   const client=await pool.connect();
   try{
    await client.query('BEGIN READ ONLY');
-   const schema=(await client.query("SELECT current_database() AS bank,to_regprocedure('public.nexora_guard_enter(jsonb,text)') IS NOT NULL AND to_regprocedure('public.nexora_guard_handoff(jsonb,text)') IS NOT NULL AND to_regprocedure('public.nexora_guard_finish(text,text,boolean)') IS NOT NULL AS guard_ok,to_regclass('public.nexora_commercial_outbox') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='solicitacoes_orcamento' AND column_name='referencia') AS quote_schema_ok")).rows[0];
+   const schema=(await client.query("SELECT current_database() AS bank,to_regprocedure('public.nexora_guard_enter(jsonb,text)') IS NOT NULL AND to_regprocedure('public.nexora_guard_handoff(jsonb,text)') IS NOT NULL AND to_regprocedure('public.nexora_guard_finish(text,text,boolean)') IS NOT NULL AS guard_ok,to_regclass('public.nexora_commercial_outbox') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='solicitacoes_orcamento' AND column_name='referencia') AND to_regprocedure('public.nexora_outgoing_origin_pending(integer,text[],bigint,bigint)') IS NOT NULL AS quote_schema_ok")).rows[0];
    // Não consultar tabela ausente; nenhuma migração é executada pelo startup.
    if(!schema.quote_schema_ok)throw Error('HOMO_SCHEMA_INCOMPLETO');
    schema.sends_enabled=(await client.query('SELECT EXISTS(SELECT 1 FROM nexora_commercial_settings WHERE sends_enabled) AS enabled')).rows[0].enabled;

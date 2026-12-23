@@ -13,7 +13,7 @@ async function validate({client,lib,env=process.env}={}){
  if((await client.query('SELECT current_database() AS bank')).rows[0]?.bank!==BANK)throw Error('CLONE_COMMERCIAL_DATABASE_IDENTITY');
  const snapshot=async()=>{
   const values={};
-  for(const name of ['pedidos','pedido_itens','catalogo_empresas','catalogo_produtos','memoria_comercial','solicitacoes_orcamento','nexora_commercial_outbox','nexora_commercial_events','nexora_commercial_settings']){
+  for(const name of ['pedidos','pedido_itens','catalogo_empresas','catalogo_produtos','memoria_comercial','solicitacoes_orcamento','nexora_commercial_outbox','nexora_commercial_events','nexora_commercial_settings','nexora_automation_intents','nexora_outgoing_observations']){
    const exists=(await client.query('SELECT to_regclass($1) AS relation',['public.'+name])).rows[0].relation;
    values[name]=exists?(await client.query(`SELECT md5(coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text) AS digest FROM ${name} t`)).rows[0].digest:null;
   }
