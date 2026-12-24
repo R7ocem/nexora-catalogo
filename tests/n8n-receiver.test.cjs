@@ -138,5 +138,13 @@ async function checkout(company,suffix){let sql=read('tests/fixtures/receiver-ch
   const queued=(await db.query("SELECT status,owner FROM n8n_guard_inbox WHERE business_id=$1 AND message_id=$2",[String(id),'WAIT-HUMAN-'+company])).rows[0];assert.equal(queued.status,'IGNORED');assert.equal(queued.owner,null);
  });
 
- console.log(JSON.stringify({status:'PASS_LOCAL_PGLITE_NOT_NATIVE',revision:'V3_1',receiver_checks:checks.length,results:checks,real_http:0,real_whatsapp:0}));
+ await check('SEND_MESSAGE API receipt is canonical, private and automatic; incoming/API groups are refused',async()=>{
+  for(const company of Object.keys(canonical)){
+   const id=company==='savore'?101:202,mid='KNOWN-API-'+company;
+   await db.query("INSERT INTO nexora_automation_intents(empresa_id,destination,purpose,source_key,status,provider_message_id) VALUES($1,$2,'BOT_REPLY',$3,'ACCEPTED',$4)",[id,cliente,'known-api-'+company,mid]);
+   const r=await run(company,event('PRIVACY_SENTINEL',{id:mid,key:{fromMe:true},body:{event:'SEND_MESSAGE',company:'evil'}}));assert.equal(r.kind,'AUTOMATED_MESSAGE');assert.equal(lastHTTP[0].event,'send.message');assert.equal(lastHTTP[0].instance,canonical[company]);assert(!JSON.stringify(lastHTTP).includes('evil'));
+   for(const payload of [event('x',{body:{event:'SEND_MESSAGE'}}),event('x',{body:{event:'SEND_MESSAGE'},key:{fromMe:true,remoteJid:'123@g.us'}})]){await run(company,payload);assert.equal(lastHTTP.length,0);assert(!lastOutputs.has('[DB HOMO] Guard'));}
+  }
+ });
+ console.log(JSON.stringify({status:'PASS_LOCAL_PGLITE_NOT_NATIVE',revision:'V3_3_SEND_MESSAGE',receiver_checks:checks.length,results:checks,real_http:0,real_whatsapp:0}));
 }finally{await db.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
