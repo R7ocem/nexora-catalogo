@@ -26,6 +26,16 @@ const {PGlite}=require('@electric-sql/pglite');
  const post=async(body)=>{const r=await api.POST({json:async()=>body});return{http:r.status,...await r.json()};};
  const snapshot=async()=> (await db.query(`SELECT jsonb_build_object('produtos',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM catalogo_produtos t),'pedidos',(SELECT count(*) FROM pedidos),'itens',(SELECT count(*) FROM pedido_itens),'movimentos',(SELECT count(*) FROM stock_movements),'numeros',(SELECT jsonb_agg(n8n_next_order_number ORDER BY id) FROM catalogo_empresas)) r`)).rows[0].r;
  const check=async(name,fn)=>{await fn();checks.push({caso:name,passou:true});};let mixed;
+ await check('Saldo geral nao autoriza venda de combinacao controlada sem saldo proprio',async()=>{
+  const incomplete=structuredClone(options);incomplete.at(-1).combinacoes[0].stock_quantity=null;
+  await db.query('UPDATE catalogo_produtos SET stock_quantity=50,variacoes=$1::jsonb WHERE id=1',[JSON.stringify(incomplete)]);
+  const before=await snapshot();
+  for(const [key,items]of [['UNKNOWN-STOCK-FIXED',[item(1,3,white9)]],['UNKNOWN-STOCK-QUOTE',[item(1,3,white9),item(2,1)]]]){
+   const r=await post(req(key,items));assert.equal(r.http,400);assert.equal(r.error,'variation_stock_unavailable');assert(!r.order&&!r.quote);assert.deepEqual(await snapshot(),before);
+  }
+  assert.equal((await db.query("SELECT count(*)::int n FROM solicitacoes_orcamento WHERE client_order_key LIKE 'UNKNOWN-STOCK-%'")).rows[0].n,0);
+  await db.query('UPDATE catalogo_produtos SET stock_quantity=0,variacoes=$1::jsonb WHERE id=1',[JSON.stringify(options)]);
+ });
  await check('Carrinho misto com minimo gera orcamento, sem pedido baixa ou numeracao',async()=>{const before=await snapshot();mixed=await post(req('MIX',[item(1,3,white9),item(2,1)]));assert.equal(mixed.http,201);assert.equal(mixed.kind,'quote');assert.equal(mixed.quote.valor_minimo,160);assert(!mixed.quote.pedido_confirmado&&!mixed.quote.estoque_reservado);assert(!mixed.order);assert.equal(mixed.quote.itens[0].sku,'B9-BR-32');assert.equal(mixed.quote.itens[0].preco_minimo_unitario,20);assert.deepEqual(await snapshot(),before);});
  await check('Repetir solicitacao retorna mesma referencia sem duplicar',async()=>{const n=(await db.query('SELECT count(*)::int n FROM solicitacoes_orcamento')).rows[0].n;const r=await post(req('MIX',[item(2,1)]));assert.equal(r.http,200);assert(r.quote.duplicate);assert.equal(r.quote.referencia,mixed.quote.referencia);assert.equal((await db.query('SELECT count(*)::int n FROM solicitacoes_orcamento')).rows[0].n,n);});
  await check('Chave do orcamento de outro cliente recusada',async()=>{const r=await post(req('MIX',[item(2,1)],{customer_phone:'11888881859'}));assert.equal(r.http,409);assert(!r.quote);});

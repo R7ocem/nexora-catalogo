@@ -57,6 +57,15 @@ const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
    assert.equal((await commercial({...input,company:'viva-festas'})).status,400);
    const result=await commercial({...input,destination:'5511888880000'});assert.equal(result.status,409);assert.equal(result.body.kind,'SENDS_DISABLED');assert.equal(result.body.destination,p.numero);assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
   });
+  await check('HTTP compilado recusa saldo geral como saldo de SKU ausente, em compra e orcamento misto',async()=>{
+   const variants=[{nome:'Cor',valores:['Branco']},{nome:'Tamanho',valores:['09']},{tipo:'combinacoes',combinacoes:[{escolhas:{Cor:'Branco',Tamanho:'09'},preco:20,stock_quantity:null,sku:'CI-WHITE-09'}]}];
+   await pool.query('UPDATE catalogo_produtos SET stock_quantity=50,variacoes=$1::jsonb WHERE id=2',[JSON.stringify(variants)]);
+   const snapshot=async()=>(await pool.query("SELECT jsonb_build_object('products',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM catalogo_produtos p),'orders',(SELECT count(*) FROM pedidos),'items',(SELECT count(*) FROM pedido_itens),'stock_movements',(SELECT count(*) FROM stock_movements),'quotes',(SELECT count(*) FROM solicitacoes_orcamento),'outbox',(SELECT count(*) FROM nexora_commercial_outbox),'numbers',(SELECT jsonb_agg(n8n_next_order_number ORDER BY id) FROM catalogo_empresas)) v")).rows[0].v;
+   const before=await snapshot(),item={product_id:2,quantity:3,selected_options:{Cor:'Branco',Tamanho:'09'}};
+   for(const [key,items]of [['MISSING-SKU-FIXED',[item]],['MISSING-SKU-QUOTE',[item,{product_id:4,quantity:1}]]]){
+    const r=await post(body('viva-festas',key,2,{items}));assert.equal(r.status,400);assert.equal(r.body.error,'variation_stock_unavailable');assert(!r.body.order&&!r.body.quote);assert.deepEqual(await snapshot(),before);
+   }
+  });
   console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled HTTP server and real isolated PostgreSQL; concurrent checkouts and tenant isolation; no WhatsApp'}));
  }finally{await pool.end();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

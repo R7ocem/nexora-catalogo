@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { money } from '../../../lib/format';
 import { urlPedidoConfirmado, urlOrcamentoSolicitado } from '../../../lib/pedidoWhatsApp.mjs';
-import { opcaoTemEstoque, selecionarVariacao } from '../../../lib/cartVariants.mjs';
+import { opcaoSelecionavel, selecionarVariacao } from '../../../lib/cartVariants.mjs';
 
 function precoTexto(produto) {
   if (produto.tipo_preco === 'sob_consulta') return 'Consultar valor';
@@ -97,9 +97,10 @@ function produtoControlaEstoque(produto) {
 }
 
 function produtoEsgotado(produto) {
+  if(produto?.estoque_variacao_pendente)return false;
   if(!produto?.combinacao_escolhida){
     const combinations=normalizarCombinacoes(produto?.variacoes);
-    if(combinations.length)return combinations.every(c=>c.stock_quantity!==null?c.stock_quantity<=0:produtoControlaEstoque(produto)&&estoqueDisponivel(produto)<=0);
+    if(combinations.length)return combinations.every(c=>c.stock_quantity!==null&&c.stock_quantity<=0);
   }
   return produtoControlaEstoque(produto) && estoqueDisponivel(produto) <= 0;
 }
@@ -110,6 +111,7 @@ function rotuloEstoqueCatalogo(status) {
     ATENCAO: 'Estoque em atenção',
     CRITICO: 'Estoque crítico',
     ESGOTADO: 'Produto esgotado',
+    A_CONSULTAR: 'Consultar disponibilidade',
     SEM_CONTROLE: 'Estoque sem controle'
   };
 
@@ -118,6 +120,11 @@ function rotuloEstoqueCatalogo(status) {
 
 function estoqueStatusVisivel(produto) {
   if (!produtoControlaEstoque(produto)) return null;
+  const combinations=normalizarCombinacoes(produto?.variacoes);
+  if(combinations.length){
+    if(combinations.some(c=>c.stock_quantity!==null&&c.stock_quantity>0))return 'NORMAL';
+    return combinations.some(c=>c.stock_quantity===null)?'A_CONSULTAR':'ESGOTADO';
+  }
   return produto.stock_status || (produtoEsgotado(produto) ? 'ESGOTADO' : 'NORMAL');
 }
 
@@ -192,14 +199,15 @@ function produtoComCombinacao(produto, combinacao) {
     combinacao_escolhida: true,
     sku_variacao: combinacao.sku || '',
     preco: Number.isFinite(combinacao.preco) ? combinacao.preco : produto.preco,
-    stock_quantity: combinacao.stock_quantity !== null ? combinacao.stock_quantity : produto.stock_quantity,
+    stock_quantity: combinacao.stock_quantity,
+    estoque_variacao_pendente: produto.track_stock===true&&combinacao.stock_quantity===null,
     track_stock: combinacao.stock_quantity !== null ? true : produto.track_stock
   };
 }
 
 function opcaoIndisponivel(produto, grupoNome, opcao, escolhasAtuais) {
   const combinacoes = normalizarCombinacoes(produto?.variacoes);
-  return !opcaoTemEstoque(combinacoes,grupoNome,opcao,estoqueDisponivel(produto),produtoControlaEstoque(produto));
+  return !opcaoSelecionavel(combinacoes,grupoNome,opcao,estoqueDisponivel(produto),produtoControlaEstoque(produto));
 }
 
 function produtoTemVariacoes(produto) {
@@ -718,6 +726,11 @@ function WhatsAppIcon() {
     }
     const produtoFinal = produtoComCombinacao(produto, combinacao);
 
+    if (produtoFinal.estoque_variacao_pendente) {
+      setAvisoCarrinho('Consulte a disponibilidade desta combinacao com a loja.');
+      return false;
+    }
+
     if (produtoControlaEstoque(produtoFinal) && estoqueDisponivel(produtoFinal) <= 0) {
       setAvisoCarrinho('Esta opcao esta indisponivel no momento. Escolha outra variacao.');
       return false;
@@ -1046,6 +1059,7 @@ function WhatsAppIcon() {
   );
   const produtoAbertoEsgotado = produtoAbertoComPrecoEstoque ? produtoEsgotado(produtoAbertoComPrecoEstoque)||(variacoesProdutoAbertoCompletas&&normalizarCombinacoes(produtoAberto?.variacoes).length>0&&!combinacaoProdutoAberto) : false;
   const estoqueProdutoAberto = produtoAbertoComPrecoEstoque ? estoqueDisponivel(produtoAbertoComPrecoEstoque) : 0;
+  const estoqueVariacaoPendente = produtoAbertoComPrecoEstoque?.estoque_variacao_pendente===true;
 
   return (
     <div
@@ -1422,7 +1436,9 @@ function WhatsAppIcon() {
                 <span className="product-detail-shipping">{produtoAberto.frete_texto}</span>
               ) : null}
 
-              {produtoAbertoEsgotado ? (
+              {estoqueVariacaoPendente ? (
+                <span className="product-detail-stock out">Consulte a disponibilidade desta combinação com a loja</span>
+              ) : produtoAbertoEsgotado ? (
                 <span className="product-detail-stock out">Produto esgotado no momento</span>
               ) : normalizarCombinacoes(produtoAberto.variacoes).length > 0 && !variacoesProdutoAbertoCompletas ? (
                 <span className="product-detail-stock">Escolha as opções para consultar preço e disponibilidade</span>
@@ -1448,6 +1464,7 @@ function WhatsAppIcon() {
                   <span>{quantidadeProdutoAberto}</span>
                   <button
                     type="button"
+                    disabled={estoqueVariacaoPendente}
                     onClick={() =>
                       setQuantidadeProdutoAberto((atual) =>
                         produtoControlaEstoque(produtoAbertoComPrecoEstoque || produtoAberto)
@@ -1504,14 +1521,16 @@ function WhatsAppIcon() {
                 className="primary-button"
                 style={{ background: usarGradiente ? 'var(--catalog-gradient)' : corPrincipal }}
                 type="button"
-                disabled={produtoAbertoEsgotado || (variacoesProdutoAberto.length > 0 && !variacoesProdutoAbertoCompletas)}
+                disabled={estoqueVariacaoPendente || produtoAbertoEsgotado || (variacoesProdutoAberto.length > 0 && !variacoesProdutoAbertoCompletas)}
                 onClick={() => {
                   if(adicionar(produtoAberto,variacoesSelecionadas,quantidadeProdutoAberto)){
                     setProdutoAberto(null);setPedidoAberto(true);
                   }
                 }}
               >
-                {produtoAbertoEsgotado
+                {estoqueVariacaoPendente
+                  ? 'Consultar disponibilidade'
+                  : produtoAbertoEsgotado
                   ? 'Esgotado'
                   : variacoesProdutoAberto.length > 0 && !variacoesProdutoAbertoCompletas
                     ? 'Escolha as opções'

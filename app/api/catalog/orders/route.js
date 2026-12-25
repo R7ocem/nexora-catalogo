@@ -313,6 +313,9 @@ export async function POST(request) {
       }
 
       const estoqueCombinacao = combinacao?.stock_quantity ?? null;
+      if (combinacao && produto.track_stock === true && estoqueCombinacao === null) {
+        throw new Error('variation_stock_unavailable');
+      }
       const controlaEstoque = estoqueCombinacao !== null || produto.track_stock === true;
       const estoqueDisponivel = estoqueCombinacao !== null
         ? estoqueCombinacao
@@ -485,6 +488,7 @@ export async function POST(request) {
       product_unavailable: 'Um item do pedido nao esta disponivel.',
       missing_variation: 'Escolha todas as opcoes do produto.',
       variation_unavailable: 'Esta combinacao nao esta disponivel.',
+      variation_stock_unavailable: 'Consulte a disponibilidade desta combinacao com a loja.',
       out_of_stock: 'Um item do pedido esta sem estoque suficiente.'
     };
 

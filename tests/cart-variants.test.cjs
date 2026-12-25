@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url');
-(async()=>{const {opcaoTemEstoque,selecionarVariacao}=await import(pathToFileURL(path.resolve('lib/cartVariants.mjs')));const checks=[];
+(async()=>{const {opcaoTemEstoque,opcaoSelecionavel,selecionarVariacao}=await import(pathToFileURL(path.resolve('lib/cartVariants.mjs')));const checks=[];
  const combinations=[{escolhas:{Numero:'9',Cor:'Branco',Tamanho:'32'},stock_quantity:5},{escolhas:{Numero:'8',Cor:'Branco',Tamanho:'32'},stock_quantity:7},{escolhas:{Numero:'9',Cor:'Azul',Tamanho:'40'},stock_quantity:0},{escolhas:{Numero:'8',Cor:'Azul',Tamanho:'40'},stock_quantity:2}];
  const check=(caso,fn)=>{fn();checks.push({caso,passou:true});};
  check('Opcao com saldo proprio continua disponivel com estoque base zero',()=>assert(opcaoTemEstoque(combinations,'Cor','Branco',0,true)));
@@ -9,6 +9,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  check('Nova combinacao completa segue selecao explicita do cliente',()=>{let r=selecionarVariacao(combinations,{},'Cor','Azul',0,true);r=selecionarVariacao(combinations,r,'Numero','8',0,true);r=selecionarVariacao(combinations,r,'Tamanho','40',0,true);assert.deepEqual(r,{Cor:'Azul',Numero:'8',Tamanho:'40'});});
  check('Escolha inexistente nao altera selecao atual',()=>{const current={Numero:'8'};assert.equal(selecionarVariacao(combinations,current,'Numero','7',0,true),current);});
  check('Sem matriz continua aceitando variacoes comuns',()=>assert.deepEqual(selecionarVariacao([],{Sabor:'Morango'},'Tamanho','G'),{Sabor:'Morango',Tamanho:'G'}));
- check('Estoque global e respeitado quando combinacao nao tem saldo proprio',()=>{const c=[{escolhas:{Cor:'Branco'},stock_quantity:null}];assert(!opcaoTemEstoque(c,'Cor','Branco',0,true));assert(opcaoTemEstoque(c,'Cor','Branco',2,true));assert(opcaoTemEstoque(c,'Cor','Branco',0,false));});
+ check('Saldo geral nao representa disponibilidade de SKU controlado sem saldo proprio',()=>{const c=[{escolhas:{Cor:'Branco'},stock_quantity:null}];assert(!opcaoTemEstoque(c,'Cor','Branco',0,true));assert(!opcaoTemEstoque(c,'Cor','Branco',50,true));assert(opcaoTemEstoque(c,'Cor','Branco',0,false));});
+ check('Cliente ainda pode selecionar combinacao sem saldo informado para consultar seu preco',()=>{const c=[{escolhas:{Cor:'Branco',Tamanho:'09'},stock_quantity:null,preco:20}];assert(opcaoSelecionavel(c,'Cor','Branco',50,true));let r=selecionarVariacao(c,{},'Cor','Branco',50,true);r=selecionarVariacao(c,r,'Tamanho','09',50,true);assert.deepEqual(r,{Cor:'Branco',Tamanho:'09'});assert(!opcaoTemEstoque(c,'Cor','Branco',50,true));});
  console.log(JSON.stringify({status:"PASS",checks:checks.length}));
 })().catch(e=>{console.error(e);process.exitCode=1;});
