@@ -1,5 +1,6 @@
 import CatalogoInterativo from '../../cardapio/[slug]/CatalogoInterativo';
 import { query } from '../../../lib/db';
+import { empresaHomologacao } from '../../../lib/homologacaoRuntime.mjs';
 import { rotuloCatalogo } from '../../../lib/catalog';
 
 async function getCatalogo(slug) {
@@ -39,7 +40,7 @@ async function getCatalogo(slug) {
     [slug]
   );
 
-  const empresa = empresas.rows[0];
+  const empresa = empresaHomologacao(empresas.rows[0]);
 
   if (!empresa || empresa.ativo !== true) {
     return { empresa: null, categorias: [], produtos: [] };
@@ -143,7 +144,7 @@ async function getCatalogo(slug) {
 }
 
 export async function generateMetadata({ params }) {
-  const { empresa } = await getCatalogo(params.slug);
+  const { empresa } = await getCatalogo((await params).slug);
 
   return {
     title: empresa?.nome || 'Catálogo',
@@ -154,7 +155,7 @@ export async function generateMetadata({ params }) {
 }
 
 export default async function CatalogoPage({ params }) {
-  const { empresa, bloqueado, categorias, produtos } = await getCatalogo(params.slug);
+  const { empresa, bloqueado, categorias, produtos } = await getCatalogo((await params).slug);
 
   if (!empresa) {
     return (
