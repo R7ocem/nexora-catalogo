@@ -50,3 +50,11 @@ Para o clone `nexora_multiempresas_homologacao`, usar `Dockerfile.homologacao`, 
 A base Next.js 14.2.23 foi substituída no candidato por Next.js 16.5.0 e React 19.3.1; cookies, parâmetros e sessões usam as APIs assíncronas. Referências oficiais: [boletim que inclui toda a linha 14](https://vercel.com/changelog/next-js-may-2026-security-release), [Next.js 16.5.0](https://github.com/vercel/next.js/releases/tag/v16.5.0), [React 19.3.1](https://github.com/react/react/releases/tag/v19.3.1).
 
 Antes de liberar: conferir o build Linux do commit exato, testar o painel e checkout no navegador em clone, ligar o receptor n8n comum sem recriar pedidos do checkout, validar as duas empresas com seus dispositivos e operadores, conferir backup externo e restauração, e preparar troca de versão com rollback. Habilitar envios somente depois da conferência concreta dos destinatários, instâncias e textos.
+
+## Operação dos pedidos no painel
+
+Savore e Viva Festas usam o WhatsApp da própria empresa para conversar com clientes. Aceitar, marcar pronto, saída para entrega e finalização são ações do painel; outro número de equipe é opcional. O backend confere o operador ativo, a empresa e a transição permitida em transação, sem aceitar destino ou instância fornecidos pelo navegador. Retirada não permite saída para entrega. Repetir a mesma ação não altera novamente o pedido nem envia outro aviso.
+
+Os avisos do painel usam o registro comum de origem antes do HTTP. A conexão, o pedido, sua revisão e a pausa humana são conferidos novamente antes do envio. Callback antecipado fica pendente até conferir o MID. Resultado incerto exige conferência no WhatsApp e não é reenviado automaticamente; aceite da API não comprova entrega. Envios desabilitados e homologação atualizam somente o painel. A finalização limpa somente a memória vinculada ao pedido, cliente e empresa, preservando atendimento humano. Itens, preços e estoque permanecem intactos.
+
+Validação local adicional: 17 cenários SQL com HTTP injetado, sem rede ou mensagens reais. A suíte HTTP compilada cobre sessão, origem, isolamento, revogação do operador e seis cliques concorrentes contra PostgreSQL descartável, com envios desabilitados. A operação comercial requer conferir esse CI no mesmo commit e homologar o caminho atualizado antes da implantação.

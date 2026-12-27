@@ -1406,6 +1406,15 @@ export default async function AdminPage({ searchParams }) {
           </div>
         </div>
 
+        {['revisao','sem_aviso','conferir'].includes(searchParams?.aviso_pedido) ? (
+          <p role="status" className="notice">
+            {searchParams.aviso_pedido === 'revisao'
+              ? 'O pedido foi atualizado, mas o envio do aviso ficou sem confirmação. Confira o WhatsApp antes de enviar novamente.'
+              : searchParams.aviso_pedido === 'sem_aviso'
+                ? 'O pedido foi atualizado. O aviso automático não foi enviado; confira o WhatsApp e avise o cliente se necessário.'
+                : 'Não foi possível confirmar toda a ação. Confira a situação do pedido e o WhatsApp antes de repetir.'}
+          </p>
+        ) : null}
         <OrdersAutoRefresh company={empresa.slug} filter={filtroPedidos} />
 
         <div className="orders-filters" aria-label="Filtrar pedidos por status">

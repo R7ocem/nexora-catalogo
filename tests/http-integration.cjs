@@ -1,5 +1,5 @@
 // Executar somente no ambiente CI descartável, com PostgreSQL separado e servidor compilado.
-const fs=require('node:fs'),assert=require('node:assert/strict'),{Pool}=require('pg');
+const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto'),{Pool}=require('pg');
 const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
 (async()=>{
  const raw=process.env.DATABASE_URL,u=new URL(raw||'http://invalid');
@@ -13,6 +13,7 @@ const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
   // Os guards de produção permanecem intactos nos arquivos; o fixture é autorizado só após identidade CI exata acima.
   for(const f of ['019_catalog_quote_checkout.sql','020_quote_attendance_outbox.sql','022_automated_message_origin.sql'])await pool.query(fs.readFileSync('/fixtures/sql/'+f,'utf8').replaceAll('current_database()',"'nexora_savore_homologacao'"));
   for(const f of ['receiver-memory.sql','guard-control.sql','guard-v12.sql'])await pool.query(fs.readFileSync('/fixtures/tests/fixtures/'+f,'utf8'));
+  await pool.query(fs.readFileSync('/fixtures/sql/002_admin_users.sql','utf8').split('INSERT INTO catalogo_usuarios')[0]);
   await pool.query('TRUNCATE catalogo_empresas CASCADE;');
   await pool.query("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,n8n_next_order_number,whatsapp,n8n_kitchen_whatsapp) VALUES(1,'Savore TESTE','savore','savoregourmet',77,'5511999991859','5511999991859'),(2,'Viva TESTE','viva-festas','vivafestas',77,'5511999991859','5511999991859');INSERT INTO catalogo_produtos(id,empresa_id,codigo,nome,preco,track_stock,stock_quantity) VALUES(1,1,'IGUAL','Brownie teste',12,true,10),(2,2,'IGUAL','Balao teste',20,true,10),(3,1,'ULTIMO','Ultima unidade',8,true,1),(4,2,'MINIMO','Servico a partir de',100,false,0);UPDATE catalogo_produtos SET tipo_preco='a_partir_de' WHERE id=4;");
   const request=async(path,options)=>{const r=await fetch(base+path,{...options,signal:AbortSignal.timeout(10000)});return{status:r.status,body:await r.json()};};
@@ -65,6 +66,28 @@ const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
    for(const [key,items]of [['MISSING-SKU-FIXED',[item]],['MISSING-SKU-QUOTE',[item,{product_id:4,quantity:1}]]]){
     const r=await post(body('viva-festas',key,2,{items}));assert.equal(r.status,400);assert.equal(r.body.error,'variation_stock_unavailable');assert(!r.body.order&&!r.body.quote);assert.deepEqual(await snapshot(),before);
    }
+  });
+  await check('Painel HTTP compilado exige sessao e origem, isola empresas e serializa cliques repetidos',async()=>{
+   await pool.query("INSERT INTO catalogo_usuarios(id,empresa_id,nome,email,senha_hash,papel) VALUES(11,1,'Savore CI','savore@invalid.test','NOT-A-PASSWORD','empresa_admin'),(22,2,'Viva CI','viva@invalid.test','NOT-A-PASSWORD','empresa_admin')");
+   const cookie=id=>{const value=Buffer.from(JSON.stringify({id,exp:Math.floor(Date.now()/1000)+600})).toString('base64url');return 'nexora_catalogo_session='+value+'.'+crypto.createHmac('sha256','LOCAL-CI-FAKE-SECRET-NO-PRODUCTION-ACCESS').update(value).digest('base64url');};
+   const action=(empresa,pedido,acao,id,origin=base)=>fetch(base+'/admin/orders/status',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',origin,...(id?{cookie:cookie(id)}:{})},body:new URLSearchParams({empresa_id:String(empresa),pedido_id:pedido,acao,filtro:'novo'})});
+   const current=async id=>(await pool.query('SELECT status,status_preparo,atualizado_em,total FROM pedidos WHERE pedido_id=$1',[id])).rows[0];
+   const initial=await current(a.pedido_id),foreign=await current(b.pedido_id);
+   assert.equal((await action(1,a.pedido_id,'aceitar')).status,401);
+   assert.equal((await action(1,a.pedido_id,'aceitar',11,'https://untrusted.invalid')).status,403);
+   assert.equal((await action(2,b.pedido_id,'aceitar',11)).status,303);
+   assert.deepEqual(await current(a.pedido_id),initial);assert.deepEqual(await current(b.pedido_id),foreign);
+   const results=await Promise.all(Array.from({length:6},()=>action(1,a.pedido_id,'aceitar',11)));
+   assert(results.every(r=>r.status===303));assert(results.some(r=>r.headers.get('location').includes('aviso_pedido=sem_aviso')));
+   const accepted=await current(a.pedido_id);assert.equal(accepted.status_preparo,'em_preparo');assert.equal(Number(accepted.total),12);
+   await action(1,a.pedido_id,'aceitar',11);assert.deepEqual(await current(a.pedido_id),accepted);
+   await pool.query('UPDATE catalogo_usuarios SET ativo=false WHERE id=11');assert.equal((await action(1,a.pedido_id,'pronto',11)).status,401);assert.deepEqual(await current(a.pedido_id),accepted);
+   await pool.query('UPDATE catalogo_usuarios SET ativo=true WHERE id=11');
+   await action(1,a.pedido_id,'pronto',11);assert.equal((await current(a.pedido_id)).status_preparo,'pronto');
+   await action(1,a.pedido_id,'saiu',11);assert.equal((await current(a.pedido_id)).status_preparo,'pronto');
+   await action(1,a.pedido_id,'finalizar',11);assert.equal((await current(a.pedido_id)).status,'finalizado');
+   await action(2,b.pedido_id,'aceitar',22);assert.equal((await current(b.pedido_id)).status_preparo,'em_preparo');
+   assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
   });
   console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled HTTP server and real isolated PostgreSQL; concurrent checkouts and tenant isolation; no WhatsApp'}));
  }finally{await pool.end();}
