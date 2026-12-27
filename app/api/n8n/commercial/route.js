@@ -3,6 +3,7 @@ import {commercialAuthorized,companyOutgoingEvent} from '../../../../lib/commerc
 import {observeCompanyMessage,commercialBotPolicy} from '../../../../lib/quoteAttendance.mjs';
 import {runCommercialDispatcher} from '../../../../lib/commercialDispatcher.mjs';
 import {dispatchGuardReply,dispatchGuardReplies} from '../../../../lib/guardReplyDispatcher.mjs';
+import {receiveCommercialMessage,processQueuedCommercialMessage} from '../../../../lib/commercialReceiver.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export async function POST(request){
@@ -11,6 +12,14 @@ export async function POST(request){
  if(!secret||secret===process.env.N8N_CATALOG_TOKEN||secret===process.env.AUTH_SECRET||!commercialAuthorized(request,secret))return Response.json({error:'unauthorized'},{status:401});
  const body=await request.json().catch(()=>null);if(!body)return Response.json({error:'invalid_request'},{status:400});
  const pool=getPool();
+ if(body.action==='receive'){
+  try{const result=await receiveCommercialMessage(pool,body);return Response.json(result,{status:result.kind==='REQUIRES_REVIEW'?503:200});}
+  catch(e){return Response.json({error:'commercial_incoming_refused'},{status:/^inbound_/.test(e?.message||'')?400:503});}
+ }
+ if(body.action==='process_incoming'){
+  try{const result=await processQueuedCommercialMessage(pool,body);return Response.json(result,{status:result.kind==='REQUIRES_REVIEW'?503:200});}
+  catch(e){return Response.json({error:'commercial_processing_refused'},{status:/^inbound_/.test(e?.message||'')?400:503});}
+ }
  if(body.action==='guard_reply'){
   try{const result=await dispatchGuardReply(pool,body);return Response.json(result,{status:result.kind==='REVIEW'?503:result.kind==='SENDS_DISABLED'?409:200});}
   catch(e){return Response.json({error:'commercial_reply_refused'},{status:/^reply_/.test(e?.message||'')?400:503});}

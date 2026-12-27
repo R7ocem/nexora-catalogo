@@ -45,5 +45,21 @@ const bank='nexora_multiempresas_homologacao';
    await pool.query("SELECT nexora_guard_finish($1,'DONE',true)",[owner]);
   }finally{await pool.end();}
  });
+
+ await check('Entrada comercial compilada persiste antes do ACK e seis workers concorrentes enviam uma simulacao',async()=>{
+  u.pathname='/'+bank;const pool=new Pool({connectionString:u.href});try{
+   const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000',mid='HOMO-DURABLE-RECEIVER',payload={event:'messages.upsert',instance:'savoregourmet',data:{key:{fromMe:false,id:mid,remoteJid:'5511999992725@s.whatsapp.net'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'Pedido NEXORA: CAT-CI-NOT-EXISTS'}}};
+   const commercial=(body,token=secret)=>request('/api/n8n/commercial',{method:'POST',headers:{'content-type':'application/json','x-nexora-commercial-secret':token},body:JSON.stringify(body)});
+   assert.equal((await commercial({action:'receive',payload,dry_run:true,defer:true},'INVALID')).status,401);
+   const before=(await pool.query("SELECT jsonb_build_object('orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY pedido_id) FROM pedidos t),'items',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pedido_itens t),'products',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM catalogo_produtos t)) v")).rows[0].v;
+   const intake=await commercial({action:'receive',payload,dry_run:true,defer:true});assert.equal(intake.status,200);assert.equal(intake.body.kind,'READY');assert.equal(intake.body.real_sends,0);
+   const queued=(await pool.query('SELECT status,owner FROM n8n_guard_inbox WHERE message_id=$1',[mid])).rows[0];assert.equal(queued.status,'PROCESSING');assert.equal(queued.owner,intake.body.work.owner);
+   const results=await Promise.all(Array.from({length:6},()=>commercial({action:'process_incoming',work:intake.body.work,dry_run:true,destination:'5511888880000'})));
+   assert(results.every(r=>r.status===200));assert.equal(results.filter(r=>r.body.kind==='PROCESSED').length,1);assert.equal(results.reduce((n,r)=>n+(r.body.simulated_sends||0),0),1);assert.equal(results.reduce((n,r)=>n+(r.body.real_sends||0),0),0);
+   assert.equal((await commercial({action:'receive',payload,dry_run:true,defer:true})).body.kind,'IGNORE_DUPLICATE');
+   assert.equal((await pool.query('SELECT status FROM n8n_guard_inbox WHERE message_id=$1',[mid])).rows[0].status,'DONE');assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
+   assert.deepEqual((await pool.query("SELECT jsonb_build_object('orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY pedido_id) FROM pedidos t),'items',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pedido_itens t),'products',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM catalogo_produtos t)) v")).rows[0].v,before);
+  }finally{await pool.end();}
+ });
  console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled staging image and isolated PostgreSQL; test recipients and no commercial payment data; no WhatsApp'}));
 })().catch(e=>{console.error(e);process.exitCode=1;});

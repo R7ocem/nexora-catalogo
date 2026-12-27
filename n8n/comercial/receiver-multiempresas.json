@@ -1,0 +1,378 @@
+{
+  "name": "NEXORA COMERCIAL - Receptor multiempresas - CONFIGURAR ANTES DE PUBLICAR",
+  "active": false,
+  "nodes": [
+    {
+      "id": "f402382a-a65c-48e7-a6fb-561103446cf8",
+      "name": "[EVOLUTION] Receber comercial",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexora-comercial-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "7c72f373-d6b6-4f3d-a741-508cbe2df6d1"
+    },
+    {
+      "id": "50223d1d-358d-42ba-aaa4-76f65bea5a9d",
+      "name": "[CONFIG] Entrada segura",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const config={apiUrl:'',dryRun:false};\nconst valid=/^https?:\\/\\/[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?\\/api\\/n8n\\/commercial$/.test(config.apiUrl);\nif(!valid)return [{json:{ready:false}}];\nconst raw=$input.first().json.body||{},data=raw.data||{},key=data.key||{},m=data.message||{};\n// Keep only the personal-message fields used by the authenticated backend.\n// Names, contact lists, media, server URLs, request headers and API keys are dropped.\nconst message={};\nif(typeof m.conversation==='string')message.conversation=m.conversation.slice(0,4001);\nelse if(typeof m.extendedTextMessage?.text==='string')message.extendedTextMessage={text:m.extendedTextMessage.text.slice(0,4001)};\nelse if(typeof m.buttonsResponseMessage?.selectedButtonId==='string')message.buttonsResponseMessage={selectedButtonId:m.buttonsResponseMessage.selectedButtonId.slice(0,4001)};\nelse if(typeof m.listResponseMessage?.singleSelectReply?.selectedRowId==='string')message.listResponseMessage={singleSelectReply:{selectedRowId:m.listResponseMessage.singleSelectReply.selectedRowId.slice(0,4001)}};\nconst payload={event:raw.event,instance:raw.instance,data:{key:{id:key.id,fromMe:key.fromMe,remoteJid:key.remoteJid,remoteJidAlt:key.remoteJidAlt},messageTimestamp:data.messageTimestamp,message}};\nreturn [{json:{ready:true,api_url:config.apiUrl,request:{action:'receive',defer:true,dry_run:config.dryRun,payload}}}];"
+      },
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "5c99e0fd-80da-42f2-ad01-125d6632f6d2",
+      "name": "[IF] Configurado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3d72a6ae-8450-46bc-a3be-c29baa90826b",
+              "leftValue": "={{ $json.ready === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "c93e1d53-3fd5-4a00-aec4-251668561de7",
+      "name": "[API] Gravar entrada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"[CONFIG] Entrada segura\").first(0).json.api_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $(\"[CONFIG] Entrada segura\").first(0).json.request }}",
+        "options": {
+          "timeout": 65000
+        }
+      },
+      "position": [
+        720,
+        0
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "c6652ea0-8dc7-4602-ae4b-e541e515fb24",
+      "name": "[ACK] Entrada registrada",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({received:true}) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "38fac5e5-f9e7-4be6-a16f-afb0a5292b94",
+      "name": "[IF] Pronto para processar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7cb7dcdf-158d-450a-ae85-ec91b955b671",
+              "leftValue": "={{ $json.kind === \"READY\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "84808a52-e33a-41cb-a23c-9a74f5634a73",
+      "name": "[API] Processar entrada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"[CONFIG] Entrada segura\").first(0).json.api_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {action:\"process_incoming\",work:$json.work,dry_run:$(\"[CONFIG] Entrada segura\").first(0).json.request.dry_run} }}",
+        "options": {
+          "timeout": 65000
+        }
+      },
+      "position": [
+        1440,
+        -120
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "47d2fa82-09f0-4259-a1fe-cd04adef6122",
+      "name": "[IF] Aguardar fila?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f782b151-c5db-4b39-a742-13ea8951fd6e",
+              "leftValue": "={{ $json.kind === \"WAIT\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1440,
+        120
+      ]
+    },
+    {
+      "id": "be6331d3-8987-4ee9-ae4b-5f9f604adfcb",
+      "name": "[TEMPO] Aguardar vaga",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "position": [
+        1680,
+        120
+      ]
+    },
+    {
+      "id": "ac2152d1-55ac-4ba1-aa0b-8384dd1d4c01",
+      "name": "[API] Reavaliar entrada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"[CONFIG] Entrada segura\").first(0).json.api_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $(\"[CONFIG] Entrada segura\").first(0).json.request }}",
+        "options": {
+          "timeout": 65000
+        }
+      },
+      "position": [
+        1920,
+        120
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "a7e10772-bb1a-4d9c-abe2-3482252437bc",
+      "name": "[RECUSAR] Configuracao ausente",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({received:false,reason:\"not_configured\"}) }}",
+        "options": {
+          "responseCode": 503
+        }
+      },
+      "position": [
+        720,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "[EVOLUTION] Receber comercial": {
+      "main": [
+        [
+          {
+            "node": "[CONFIG] Entrada segura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[CONFIG] Entrada segura": {
+      "main": [
+        [
+          {
+            "node": "[IF] Configurado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF] Configurado?": {
+      "main": [
+        [
+          {
+            "node": "[API] Gravar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[RECUSAR] Configuracao ausente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[API] Gravar entrada": {
+      "main": [
+        [
+          {
+            "node": "[ACK] Entrada registrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[ACK] Entrada registrada": {
+      "main": [
+        [
+          {
+            "node": "[IF] Pronto para processar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF] Pronto para processar?": {
+      "main": [
+        [
+          {
+            "node": "[API] Processar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "[IF] Aguardar fila?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF] Aguardar fila?": {
+      "main": [
+        [
+          {
+            "node": "[TEMPO] Aguardar vaga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[TEMPO] Aguardar vaga": {
+      "main": [
+        [
+          {
+            "node": "[API] Reavaliar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[API] Reavaliar entrada": {
+      "main": [
+        [
+          {
+            "node": "[IF] Pronto para processar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  }
+}

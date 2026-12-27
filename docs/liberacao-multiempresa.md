@@ -58,3 +58,13 @@ Savore e Viva Festas usam o WhatsApp da própria empresa para conversar com clie
 Os avisos do painel usam o registro comum de origem antes do HTTP. A conexão, o pedido, sua revisão e a pausa humana são conferidos novamente antes do envio. Callback antecipado fica pendente até conferir o MID. Resultado incerto exige conferência no WhatsApp e não é reenviado automaticamente; aceite da API não comprova entrega. Envios desabilitados e homologação atualizam somente o painel. A finalização limpa somente a memória vinculada ao pedido, cliente e empresa, preservando atendimento humano. Itens, preços e estoque permanecem intactos.
 
 Validação local adicional: 17 cenários SQL com HTTP injetado, sem rede ou mensagens reais. A suíte HTTP compilada cobre sessão, origem, isolamento, revogação do operador e seis cliques concorrentes contra PostgreSQL descartável, com envios desabilitados. A operação comercial requer conferir esse CI no mesmo commit e homologar o caminho atualizado antes da implantação.
+
+## Receptor comercial e fila
+
+O receptor comercial novo e o agendador estão em `n8n/comercial/`, separados dos perfis exclusivos de laboratório. Os modelos são inativos e sem credenciais. O mesmo receptor identifica qualquer empresa pela instância real cadastrada; empresa, destino e conteúdo fornecidos em campos extras não substituem essa identidade.
+
+A entrada pessoal recente é gravada no Guard antes do ACK ao provedor. O worker exige a origem e o proprietário persistidos e só pode ser iniciado uma vez. WAIT conserva a ordem; resultado incerto permanece para revisão sem novo envio. O backend oferece menu e catálogo configurados, confere referência de pedido/orçamento por cliente e empresa e registra solicitação humana. Os avisos do pedido têm chave estável por pedido/finalidade, impedindo renotificação com outro MID ou flag legada limpa. Preços, itens, estoque e numeração continuam pertencendo ao checkout.
+
+Uma única memória legada inequívoca pode ter a chave de sessão normalizada para a instância, preservando seu cliente, conteúdo, flags humanos e timestamps. Memórias ambíguas exigem revisão. O controle comercial volta a BOT somente pelo wrapper já ensaiado e diante de pausa humana documentada e vencida; nova solicitação humana permanece protegida.
+
+A operação comercial não está liberada pela existência destes arquivos. Falta conferir o CI e o receptor nativo no commit exato, configurar os segredos comerciais gerenciados, aplicar o pacote ensaiado com envios desabilitados e testar o percurso automático real antes de habilitar as empresas.
