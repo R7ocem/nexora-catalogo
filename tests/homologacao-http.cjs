@@ -14,6 +14,7 @@ const bank='nexora_multiempresas_homologacao';
    await pool.query(fs.readFileSync('/fixtures/sql/021_commercial_guard_timeout.sql','utf8'));
    await pool.query('TRUNCATE catalogo_empresas CASCADE;');
    await pool.query("INSERT INTO catalogo_empresas(id,nome,slug,n8n_instance,whatsapp,n8n_kitchen_whatsapp,n8n_pix_key,n8n_pix_holder) VALUES(1,'Savore CI','savore','savoregourmet','5511888881111','5511888881111','PIX-COMERCIAL-NAO-EXIBIR','TITULAR-COMERCIAL'),(2,'Viva CI','viva-festas','vivafestas','5511888882222','5511888882222','PIX-COMERCIAL-NAO-EXIBIR','TITULAR-COMERCIAL');INSERT INTO catalogo_produtos(id,empresa_id,codigo,nome,preco,tipo_preco) VALUES(1,1,'HOMO','Brownie CI',12,'fixo'),(2,2,'HOMO','Balao CI',20,'fixo'),(3,2,'ORC','Servico CI',100,'a_partir_de');");
+   await pool.query('INSERT INTO nexora_commercial_settings(empresa_id,sends_enabled) VALUES(1,false),(2,false) ON CONFLICT DO NOTHING');
   }finally{await pool.end();}
   console.log('HOMO_CI_FIXTURE_PREPARADO');return;
  }
