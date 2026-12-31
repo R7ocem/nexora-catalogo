@@ -1,0 +1,137 @@
+{
+  "name": "NEXORA COMERCIAL - Fila multiempresas - CONFIGURAR ANTES DE PUBLICAR",
+  "active": false,
+  "nodes": [
+    {
+      "id": "d47616c6-30c5-473b-ae9a-a88142d04790",
+      "name": "[TEMPO] Uma vez por minuto",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "d58a5e32-bfb7-4033-a24e-9fe198134cee",
+      "name": "[CONFIG] Fila comercial",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const apiUrl='';const ready=/^https?:\\/\\/[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?\\/api\\/n8n\\/commercial$/.test(apiUrl);return [{json:{ready,api_url:apiUrl,request:{action:'tick'}}}];"
+      },
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "b4f284f5-d4de-48fc-a392-474734bf32db",
+      "name": "[IF] Fila configurada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3d72a6ae-8450-46bc-a3be-c29baa90826b",
+              "leftValue": "={{ $json.ready === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "9bbefba5-5ded-43c0-a145-348da3ef5164",
+      "name": "[API] Processar fila habilitada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.api_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.request }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "position": [
+        720,
+        0
+      ],
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "[TEMPO] Uma vez por minuto": {
+      "main": [
+        [
+          {
+            "node": "[CONFIG] Fila comercial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[CONFIG] Fila comercial": {
+      "main": [
+        [
+          {
+            "node": "[IF] Fila configurada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IF] Fila configurada?": {
+      "main": [
+        [
+          {
+            "node": "[API] Processar fila habilitada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  }
+}
