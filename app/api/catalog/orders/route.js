@@ -1,5 +1,6 @@
 import { registrarOrcamentoSeNecessario } from '../../../../lib/catalogQuote.mjs';
 import { clienteHomologacaoPermitido } from '../../../../lib/homologacaoRuntime.mjs';
+import { canonicalDeliveryType, canonicalPaymentMethod } from '../../../../lib/orderValues.mjs';
 import crypto from 'crypto';
 import { getPool } from '../../../../lib/db';
 
@@ -170,8 +171,8 @@ function pedidoPublico(pedido, itens = []) {
     status: pedido.status,
     status_preparo: pedido.status_preparo,
     total: Number(pedido.total || 0),
-    entrega_retirada: pedido.entrega_retirada,
-    pagamento: pedido.pagamento,
+    entrega_retirada: canonicalDeliveryType(pedido.entrega_retirada),
+    pagamento: canonicalPaymentMethod(pedido.pagamento),
     criado_em: pedido.criado_em,
     atualizado_em: pedido.atualizado_em,
     itens
@@ -272,6 +273,10 @@ export async function POST(request) {
       await client.query('COMMIT');
       return Response.json({success:true,kind:'quote',quote},{status:quote.duplicate?200:201});
     }
+    const deliveryType = canonicalDeliveryType(body.delivery_type);
+    const paymentMethod = canonicalPaymentMethod(body.payment);
+    if (!deliveryType) throw new Error('invalid_delivery_type');
+    if (!paymentMethod) throw new Error('invalid_payment_method');
     const pedidoId = `CAT-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const numeroSequencial = Number(empresa.n8n_next_order_number);
     if (!Number.isSafeInteger(numeroSequencial) || numeroSequencial<1 || numeroSequencial>2147483646) throw new Error('invalid_order_number_config');
@@ -423,8 +428,8 @@ export async function POST(request) {
         texto(body.customer_name) || 'Cliente do catalogo',
         customerPhone,
         subtotalProdutos,
-        texto(body.delivery_type),
-        texto(body.payment),
+        deliveryType,
+        paymentMethod,
         clientOrderKey
       ]
     );
@@ -482,6 +487,8 @@ export async function POST(request) {
     const mensagens = {
       invalid_quantity:'Informe uma quantidade inteira maior que zero.',
       invalid_customer_phone:'Informe um WhatsApp valido com DDD.',
+      invalid_delivery_type:'Escolha retirada ou entrega.',
+      invalid_payment_method:'Escolha Pix, dinheiro ou cartao.',
       checkout_key_customer_mismatch:'Esta referencia de compra pertence a outro cliente.',
       invalid_product_price:'Produto sem preco valido. Consulte a loja.',
       invalid_product: 'Produto invalido.',

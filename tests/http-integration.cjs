@@ -89,6 +89,16 @@ const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
    await action(2,b.pedido_id,'aceitar',22);assert.equal((await current(b.pedido_id)).status_preparo,'em_preparo');
    assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
   });
+  await check('Payloads do navegador gravam enums canonicos e recusam opcoes invalidas sem efeitos',async()=>{
+   for(const [i,delivery,payment,expectedDelivery,expectedPayment]of [[1,'Retirada','Pix','retirada','pix'],[2,' Entrega ','Cartão','entrega','cartao'],[3,'RETIRADA',' DINHEIRO ','retirada','dinheiro']]){
+    const r=await post(body('savore','BROWSER-LABELS-'+i,1,{delivery_type:delivery,payment}));assert.equal(r.status,200);assert.equal(r.body.order.entrega_retirada,expectedDelivery);assert.equal(r.body.order.pagamento,expectedPayment);
+    const saved=(await pool.query('SELECT entrega_retirada,pagamento FROM pedidos WHERE pedido_id=$1',[r.body.order.pedido_id])).rows[0];assert.deepEqual(saved,{entrega_retirada:expectedDelivery,pagamento:expectedPayment});
+   }
+   const snapshot=async()=>(await pool.query("SELECT jsonb_build_object('orders',(SELECT count(*) FROM pedidos),'stock',(SELECT stock_quantity FROM catalogo_produtos WHERE id=1),'counter',(SELECT n8n_next_order_number FROM catalogo_empresas WHERE id=1)) v")).rows[0].v;
+   const before=await snapshot();for(const [key,extra,error]of [['BAD-DELIVERY',{delivery_type:'teletransporte'},'invalid_delivery_type'],['BAD-PAYMENT',{payment:'cheque'},'invalid_payment_method']]){const r=await post(body('savore',key,1,extra));assert.equal(r.status,400);assert.equal(r.body.error,error);assert.deepEqual(await snapshot(),before);}
+   // Read an old browser-created record without rewriting it or allocating another order number.
+   await pool.query("UPDATE pedidos SET entrega_retirada='Entrega',pagamento='Cartão' WHERE pedido_id=$1",[a.pedido_id]);const old=await post(body('savore','MESMA-CHAVE',1));assert.equal(old.body.duplicate,true);assert.equal(old.body.order.entrega_retirada,'entrega');assert.equal(old.body.order.pagamento,'cartao');assert.deepEqual(await snapshot(),before);
+  });
   console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled HTTP server and real isolated PostgreSQL; concurrent checkouts and tenant isolation; no WhatsApp'}));
  }finally{await pool.end();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
