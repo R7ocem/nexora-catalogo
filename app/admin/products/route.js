@@ -126,12 +126,13 @@ function numeroOpcional(valor) {
 }
 
 function parseParChaveValor(segmento) {
-  const partes = String(segmento || '').split(/[:=]/);
-  if (partes.length < 2) return null;
+  const conteudo = String(segmento || '');
+  const separador = conteudo.search(/[:=]/);
+  if (separador < 0) return null;
 
   return {
-    chave: texto(partes.shift()),
-    valor: texto(partes.join('='))
+    chave: texto(conteudo.slice(0, separador)),
+    valor: texto(conteudo.slice(separador + 1))
   };
 }
 
@@ -149,6 +150,8 @@ function variacoesDoTexto(valor) {
       let sku = '';
       let preco = null;
       let estoque = null;
+      let imagemUrl='';
+      let titulo='';
 
       for (const parte of partes) {
         const par = parseParChaveValor(parte);
@@ -160,6 +163,10 @@ function variacoesDoTexto(valor) {
           preco = numeroOpcional(par.valor);
         } else if (['estoque', 'stock', 'stock_quantity', 'quantidade'].includes(chaveNormalizada)) {
           estoque = inteiroNaoNegativo(par.valor);
+        } else if (['imagem_url','foto_url'].includes(chaveNormalizada)) {
+          try{const url=new URL(par.valor);if(['http:','https:'].includes(url.protocol)&&!url.username&&!url.password)imagemUrl=url.href;}catch{}
+        } else if (['titulo_variacao','nome_variacao'].includes(chaveNormalizada)) {
+          titulo=String(par.valor||'').trim().slice(0,200);
         } else if (sku === '' && ['sku', 'codigo'].includes(chaveNormalizada)) {
           sku = par.valor;
         } else if (par.valor) {
@@ -172,7 +179,9 @@ function variacoesDoTexto(valor) {
           escolhas,
           sku: sku || null,
           preco,
-          stock_quantity: estoque
+          stock_quantity: estoque,
+          ...(imagemUrl?{imagem_url:imagemUrl}:{}),
+          ...(titulo?{titulo}:{})
         });
       }
 

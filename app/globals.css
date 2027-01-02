@@ -4711,3 +4711,17 @@ input[type="checkbox"] {
     display: none;
   }
 }
+:root .product-detail-share {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+:root .product-detail-share input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+}
+:root .product-detail-share p { margin: 0; font-size: 0.875rem; }

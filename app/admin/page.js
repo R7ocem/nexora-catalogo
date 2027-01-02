@@ -160,6 +160,8 @@ function variacoesParaTexto(valor) {
           if (combinacao?.sku) {
             partes.push(`SKU=${combinacao.sku}`);
           }
+          if(combinacao?.imagem_url)partes.push(`Imagem_URL=${combinacao.imagem_url}`);
+          if(combinacao?.titulo)partes.push(`Titulo_variacao=${combinacao.titulo}`);
 
           return partes.length > 0 ? `Combinacao: ${partes.join('; ')}` : '';
         });
@@ -2623,6 +2625,7 @@ export default async function AdminPage({ searchParams }) {
             <small className="media-hint">
               Para preco e estoque por combinacao: Combinacao: Cor=Vermelho; Tamanho=9; Preco=18; Estoque=10; SKU=BAL-VM-9
             </small>
+            <small className="media-hint">Foto e título opcionais da combinação: Imagem_URL=https://seusite.com/foto.jpg; Titulo_variacao=Pacote com 50 balões</small>
           </label>
 
           <label className="full-span">
@@ -2926,6 +2929,7 @@ export default async function AdminPage({ searchParams }) {
                       <small className="media-hint">
                         Para preco e estoque por combinacao: Combinacao: Cor=Vermelho; Tamanho=9; Preco=18; Estoque=10; SKU=BAL-VM-9
                       </small>
+                      <small className="media-hint">Foto e título opcionais da combinação: Imagem_URL=https://seusite.com/foto.jpg; Titulo_variacao=Pacote com 50 balões</small>
                     </label>
       
                     <label className="full-span">

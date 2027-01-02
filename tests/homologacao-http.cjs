@@ -62,5 +62,33 @@ const bank='nexora_multiempresas_homologacao';
    assert.deepEqual((await pool.query("SELECT jsonb_build_object('orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY pedido_id) FROM pedidos t),'items',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pedido_itens t),'products',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM catalogo_produtos t)) v")).rows[0].v,before);
   }finally{await pool.end();}
  });
+ await check('Coleta dos personalizados no HTTP compilado: concorrencia, detalhes, duas empresas e zero WhatsApp',async()=>{
+  u.pathname='/'+bank;const pool=new Pool({connectionString:u.href});try{
+   const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
+   const commercial=body=>request('/api/n8n/commercial',{method:'POST',headers:{'content-type':'application/json','x-nexora-commercial-secret':secret},body:JSON.stringify(body)});
+   const snapshot=async()=>(await pool.query("SELECT jsonb_build_object('orders',(SELECT jsonb_agg(to_jsonb(t) ORDER BY pedido_id) FROM pedidos t),'items',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM pedido_itens t),'products',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM catalogo_produtos t)) v")).rows[0].v;
+   const before=await snapshot();
+   for(const [id,instance]of [[1,'savoregourmet'],[2,'vivafestas']]){
+    const process=async(label,text,expected)=>{
+     const mid='HOMO-INTAKE-'+id+'-'+label,payload={event:'messages.upsert',instance,data:{key:{fromMe:false,id:mid,remoteJid:'5511999992725@s.whatsapp.net'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:text}}};
+     const intake=await commercial({action:'receive',payload,dry_run:true,defer:true});assert.equal(intake.status,200);assert.equal(intake.body.kind,'READY');
+     const results=await Promise.all(Array.from({length:6},()=>commercial({action:'process_incoming',work:intake.body.work,dry_run:true})));
+     assert(results.every(r=>r.status===200));assert.equal(results.filter(r=>r.body.kind===expected).length,1);assert.equal(results.reduce((n,r)=>n+(r.body.simulated_sends||0),0),1);assert.equal(results.reduce((n,r)=>n+(r.body.real_sends||0),0),0);
+     assert.equal((await commercial({action:'receive',payload,dry_run:true,defer:true})).body.kind,'IGNORE_DUPLICATE');
+    };
+    await process('ASK','orcamento de personalizados','QUOTE_INTAKE_STARTED');
+    const question=(await pool.query('SELECT * FROM solicitacoes_orcamento WHERE empresa_id=$1 AND client_order_key=$2',[id,'whatsapp-intake:HOMO-INTAKE-'+id+'-ASK'])).rows[0];assert(question);assert.equal(question.valor_minimo,null);assert.deepEqual(question.itens,[]);
+    const details='Preciso de '+id+'0 itens personalizados azuis para 20/02. Confirmar proposta com a equipe.';
+    await process('DETAILS',details,'QUOTE_DETAILS_COLLECTED');
+    const quote=(await pool.query('SELECT * FROM solicitacoes_orcamento WHERE id=$1 AND empresa_id=$2',[question.id,id])).rows[0];assert(quote.observacao.includes(details));assert.equal(quote.status,'novo');assert.equal(quote.valor_minimo,null);
+    const outbox=(await pool.query('SELECT body,status FROM nexora_commercial_outbox WHERE empresa_id=$1 AND quote_id=$2',[id,quote.id])).rows;assert.equal(outbox.length,2);assert(outbox.every(x=>x.status==='QUEUED'));assert(outbox.some(x=>x.body.includes(details)));
+    assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_commercial_events WHERE empresa_id=$1 AND quote_id=$2 AND kind=$3',[id,quote.id,'QUOTE_DETAILS_COLLECTED'])).rows[0].n,1);
+    // Brazilian phone canonicalization may preserve either alias, never another company.
+    const memories=(await pool.query('SELECT precisa_humano,pedido_atual FROM memoria_comercial WHERE company=$1 AND lead_stage=$2',[id===1?'savore':'viva-festas','aguardando_atendimento_humano'])).rows;assert.equal(memories.length,1);assert.equal(memories[0].precisa_humano,true);assert.equal(memories[0].pedido_atual._quote_intake.reference,quote.referencia);
+   }
+   assert.deepEqual(await snapshot(),before);assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_automation_intents')).rows[0].n,0);
+   assert.equal((await pool.query('SELECT count(*)::int n FROM nexora_commercial_settings WHERE sends_enabled')).rows[0].n,0);
+  }finally{await pool.end();}
+ });
  console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled staging image and isolated PostgreSQL; test recipients and no commercial payment data; no WhatsApp'}));
 })().catch(e=>{console.error(e);process.exitCode=1;});
