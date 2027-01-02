@@ -2,6 +2,7 @@ import CatalogoInterativo from '../../cardapio/[slug]/CatalogoInterativo';
 import { query } from '../../../lib/db';
 import { empresaHomologacao } from '../../../lib/homologacaoRuntime.mjs';
 import { rotuloCatalogo } from '../../../lib/catalog';
+import {productSelectionMetadata,selectionSearchParams} from '../../../lib/productSelection.mjs';
 
 async function getCatalogo(slug) {
   const empresas = await query(
@@ -143,8 +144,10 @@ async function getCatalogo(slug) {
   return { empresa, categorias: categorias.rows, produtos: produtos.rows };
 }
 
-export async function generateMetadata({ params }) {
-  const { empresa } = await getCatalogo((await params).slug);
+export async function generateMetadata({ params,searchParams }) {
+  const { empresa,produtos } = await getCatalogo((await params).slug);
+  const selection=productSelectionMetadata(empresa,produtos,selectionSearchParams(await searchParams),process.env.NEXT_PUBLIC_BASE_URL||process.env.APP_URL||'https://catalogo.usenexora.com.br');
+  if(selection)return selection;
 
   return {
     title: empresa?.nome || 'Catálogo',

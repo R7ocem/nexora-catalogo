@@ -2,6 +2,7 @@ import CatalogoInterativo from './CatalogoInterativo';
 import { empresaHomologacao } from '../../../lib/homologacaoRuntime.mjs';
 import { query } from '../../../lib/db';
 import { rotuloCatalogo } from '../../../lib/catalog';
+import {productSelectionMetadata,selectionSearchParams} from '../../../lib/productSelection.mjs';
 
 async function getCardapio(slug) {
   const empresas = await query(
@@ -143,8 +144,10 @@ async function getCardapio(slug) {
     return { empresa, categorias: categorias.rows, produtos: produtos.rows };
   }
   
-  export async function generateMetadata({ params }) {
-    const { empresa } = await getCardapio((await params).slug);
+  export async function generateMetadata({ params,searchParams }) {
+  const { empresa,produtos } = await getCardapio((await params).slug);
+  const selection=productSelectionMetadata(empresa,produtos,selectionSearchParams(await searchParams),process.env.NEXT_PUBLIC_BASE_URL||process.env.APP_URL||'https://catalogo.usenexora.com.br');
+  if(selection)return selection;
   
     return {
       title: empresa?.nome || 'Catálogo',

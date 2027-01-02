@@ -1,7 +1,7 @@
 name: Validar catalogo multiempresa
 on:
   push:
-    branches: [codex/multiempresas-20261206-mxbtj2u4]
+    branches: [codex/multiempresas-20261206-mxbtj2u4, codex/personalizados-variacoes-20270101]
   workflow_dispatch:
 permissions:
   contents: read

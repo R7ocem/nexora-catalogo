@@ -160,6 +160,8 @@ function variacoesParaTexto(valor) {
           if (combinacao?.sku) {
             partes.push(`SKU=${combinacao.sku}`);
           }
+          if(combinacao?.imagem_url)partes.push(`Imagem_URL=${combinacao.imagem_url}`);
+          if(combinacao?.titulo)partes.push(`Titulo_variacao=${combinacao.titulo}`);
 
           return partes.length > 0 ? `Combinacao: ${partes.join('; ')}` : '';
         });

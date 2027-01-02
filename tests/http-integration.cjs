@@ -99,6 +99,13 @@ const secret='CI-COMMERCIAL-ONLY-FAKE-SECRET-000000000000000000000000';
    // Read an old browser-created record without rewriting it or allocating another order number.
    await pool.query("UPDATE pedidos SET entrega_retirada='Entrega',pagamento='Cartão' WHERE pedido_id=$1",[a.pedido_id]);const old=await post(body('savore','MESMA-CHAVE',1));assert.equal(old.body.duplicate,true);assert.equal(old.body.order.entrega_retirada,'entrega');assert.equal(old.body.order.pagamento,'cartao');assert.deepEqual(await snapshot(),before);
   });
+  await check('Metadados HTTP do link refletem a combinacao e nao expõem produto de outra empresa',async()=>{
+   const variations=[{nome:'Embalagem',valores:['25','50']},{nome:'Cor',valores:['Branco','Azul']},{tipo:'combinacoes',combinacoes:[{escolhas:{Embalagem:'50',Cor:'Azul'},preco:25,stock_quantity:2,imagem_url:'https://images.invalid/azul.png',titulo:'Pacote50 azul CI'}]}];
+   await pool.query("INSERT INTO catalogo_produtos(id,empresa_id,codigo,nome,preco,track_stock,stock_quantity,variacoes) VALUES(5,2,'LINK-CI','Produto selecionavel CI',10,true,5,$1::jsonb)",[JSON.stringify(variations)]);
+   const query='?produto=5&quantidade=2&opcao.Embalagem=50&opcao.Cor=Azul&preco=0.01';
+   const own=await fetch(base+'/viva-festas'+query);assert.equal(own.status,200);const html=await own.text();assert(html.includes('Pacote50 azul CI'));assert(html.includes('https://images.invalid/azul.png'));assert(html.includes('Preço por item: R$ 25,00'));assert(html.includes('Quantidade de compra: 2'));
+   const foreign=await fetch(base+'/savore'+query);assert.equal(foreign.status,200);const other=await foreign.text();assert(!other.includes('Pacote50 azul CI'));assert(!other.includes('https://images.invalid/azul.png'));
+  });
   console.log(JSON.stringify({status:'PASS',checks:checks.length,scope:'compiled HTTP server and real isolated PostgreSQL; concurrent checkouts and tenant isolation; no WhatsApp'}));
  }finally{await pool.end();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

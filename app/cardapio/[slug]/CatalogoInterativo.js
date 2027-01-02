@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { money } from '../../../lib/format';
 import { urlPedidoConfirmado, urlOrcamentoSolicitado } from '../../../lib/pedidoWhatsApp.mjs';
 import { opcaoSelecionavel, selecionarVariacao } from '../../../lib/cartVariants.mjs';
+import {productSelectionUrl,readProductSelection,clearProductSelectionUrl,productPresentation} from '../../../lib/productSelection.mjs';
 
 function precoTexto(produto) {
   if (produto.tipo_preco === 'sob_consulta') return 'Consultar valor';
@@ -198,6 +199,7 @@ function produtoComCombinacao(produto, combinacao) {
     ...produto,
     combinacao_escolhida: true,
     sku_variacao: combinacao.sku || '',
+    imagem_url: productPresentation(produto,combinacao.escolhas)?.image||produto.imagem_url,
     preco: Number.isFinite(combinacao.preco) ? combinacao.preco : produto.preco,
     stock_quantity: combinacao.stock_quantity,
     estoque_variacao_pendente: produto.track_stock===true&&combinacao.stock_quantity===null,
@@ -431,6 +433,10 @@ function WhatsAppIcon() {
   const [produtoAberto, setProdutoAberto] = useState(null);
   const [variacoesSelecionadas, setVariacoesSelecionadas] = useState({});
   const [quantidadeProdutoAberto, setQuantidadeProdutoAberto] = useState(1);
+  const [selecaoLinkPronta,setSelecaoLinkPronta]=useState(false);
+  const [avisoLink,setAvisoLink]=useState('');
+  const [linkParaCopiar,setLinkParaCopiar]=useState('');
+  const [avisoCompartilhar,setAvisoCompartilhar]=useState('');
   const [tipoEntrega, setTipoEntrega] = useState('');
   const [pagamento, setPagamento] = useState('');
   const [nomeCliente, setNomeCliente] = useState('');
@@ -588,11 +594,41 @@ function WhatsAppIcon() {
     };
   }, []);
 
-  useEffect(() => {
-    setVariacoesSelecionadas({});
-    setQuantidadeProdutoAberto(1);
-    setAvisoCarrinho('');
-  }, [produtoAberto?.id]);
+  function abrirProduto(produto,escolhas={},quantidade=1){
+    setProdutoAberto(produto);setVariacoesSelecionadas(escolhas);setQuantidadeProdutoAberto(quantidade);
+    setAvisoCarrinho('');setAvisoCompartilhar('');setLinkParaCopiar('');
+  }
+
+  useEffect(()=>{
+    function restaurarSelecao(){
+      const selecao=readProductSelection(window.location.search,todosProdutosVisiveis);
+      setAvisoLink(selecao?.invalid?'A seleção desse link não está mais disponível. Escolha o produto e as opções no catálogo.':'');
+      if(selecao){setBoasVindasAberta(false);}
+      if(selecao&&!selecao.invalid)abrirProduto(selecao.product,selecao.choices,selecao.quantity);
+      else setProdutoAberto(null);
+      setSelecaoLinkPronta(true);
+    }
+    restaurarSelecao();window.addEventListener('popstate',restaurarSelecao);
+    return()=>window.removeEventListener('popstate',restaurarSelecao);
+  },[empresa.slug]);
+
+  useEffect(()=>{
+    if(!selecaoLinkPronta)return;
+    try{
+      const url=produtoAberto?productSelectionUrl(window.location.href,produtoAberto,variacoesSelecionadas,quantidadeProdutoAberto):clearProductSelectionUrl(window.location.href);
+      if(url!==window.location.href)window.history.replaceState(window.history.state,'',url);
+      setLinkParaCopiar('');setAvisoCompartilhar('');
+    }catch{setAvisoCompartilhar('Confira as opções selecionadas antes de compartilhar.');}
+  },[selecaoLinkPronta,produtoAberto,variacoesSelecionadas,quantidadeProdutoAberto]);
+
+  async function copiarSelecao(){
+    try{
+      const url=productSelectionUrl(window.location.href,produtoAberto,variacoesSelecionadas,quantidadeProdutoAberto);
+      setLinkParaCopiar(url);
+      if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(url);setAvisoCompartilhar('Link da seleção copiado.');}
+      else setAvisoCompartilhar('Copie o link abaixo para compartilhar esta seleção.');
+    }catch{setAvisoCompartilhar('Copie o link abaixo para compartilhar esta seleção.');}
+  }
 
   useEffect(() => {
     clientOrderKeyRef.current = gerarClientOrderKey();
@@ -646,7 +682,7 @@ function WhatsAppIcon() {
   function abrirProdutoDaBusca(produto) {
     if (!produto) return;
 
-    setProdutoAberto(produto);
+    abrirProduto(produto);
     setSugestoesAbertas(false);
     setBuscaAtivaIndex(-1);
   }
@@ -949,7 +985,7 @@ function WhatsAppIcon() {
           ? 'product-card premium-product-card catalog-item-card out-of-stock'
           : 'product-card premium-product-card catalog-item-card'}
         type="button"
-        onClick={() => setProdutoAberto(produto)}
+        onClick={() => abrirProduto(produto)}
       >
         <div className="product-image-wrap">
           {produto.imagem_url ? (
@@ -1004,7 +1040,7 @@ function WhatsAppIcon() {
         key={produto.id}
         className={esgotado ? 'highlight-card catalog-item-card out-of-stock' : 'highlight-card catalog-item-card'}
         type="button"
-        onClick={() => setProdutoAberto(produto)}
+        onClick={() => abrirProduto(produto)}
       >
         <div className="highlight-image">
           {produto.imagem_url ? (
@@ -1060,6 +1096,7 @@ function WhatsAppIcon() {
   const produtoAbertoEsgotado = produtoAbertoComPrecoEstoque ? produtoEsgotado(produtoAbertoComPrecoEstoque)||(variacoesProdutoAbertoCompletas&&normalizarCombinacoes(produtoAberto?.variacoes).length>0&&!combinacaoProdutoAberto) : false;
   const estoqueProdutoAberto = produtoAbertoComPrecoEstoque ? estoqueDisponivel(produtoAbertoComPrecoEstoque) : 0;
   const estoqueVariacaoPendente = produtoAbertoComPrecoEstoque?.estoque_variacao_pendente===true;
+  const apresentacaoSelecao=produtoAberto?productPresentation(produtoAberto,variacoesSelecionadas):null;
 
   return (
     <div
@@ -1073,6 +1110,7 @@ function WhatsAppIcon() {
           : corPrincipal
       }}
     >
+      {avisoLink?<p role="status" className="shell">{avisoLink}</p>:null}
       {boasVindasAberta ? (
         <div className="catalog-welcome-overlay" role="dialog" aria-modal="true" aria-label={tituloBoasVindas}>
           <div className="catalog-welcome-card">
@@ -1418,13 +1456,13 @@ function WhatsAppIcon() {
               Fechar
             </button>
       
-            {produtoAberto.imagem_url ? (
-              <img src={produtoAberto.imagem_url} alt={produtoAberto.nome} />
+            {apresentacaoSelecao?.image ? (
+              <img src={apresentacaoSelecao.image} alt={apresentacaoSelecao.name} />
             ) : null}
       
             <div className="product-detail-content">
               <span>{tipoItemTexto(produtoAberto.tipo_item)}</span>
-              <h2>{produtoAberto.nome}</h2>
+              <h2>{apresentacaoSelecao?.name||produtoAberto.nome}</h2>
       
               {produtoAberto.descricao ? (
                 <p>{produtoAberto.descricao}</p>
@@ -1464,12 +1502,12 @@ function WhatsAppIcon() {
                   <span>{quantidadeProdutoAberto}</span>
                   <button
                     type="button"
-                    disabled={estoqueVariacaoPendente}
+                    disabled={estoqueVariacaoPendente||produtoAbertoEsgotado}
                     onClick={() =>
                       setQuantidadeProdutoAberto((atual) =>
                         produtoControlaEstoque(produtoAbertoComPrecoEstoque || produtoAberto)
-                          ? Math.min(estoqueProdutoAberto, atual + 1)
-                          : atual + 1
+                          ? Math.min(999,estoqueProdutoAberto, atual + 1)
+                          : Math.min(999,atual + 1)
                       )
                     }
                   >
@@ -1517,6 +1555,11 @@ function WhatsAppIcon() {
                 </div>
               ) : null}
       
+              <div className="product-detail-share">
+                <button type="button" className="secondary-button" disabled={!variacoesProdutoAbertoCompletas} onClick={copiarSelecao}>Copiar link da seleção</button>
+                {avisoCompartilhar?<p role="status">{avisoCompartilhar}</p>:null}
+                {linkParaCopiar?<input aria-label="Link da seleção" readOnly value={linkParaCopiar} onFocus={event=>event.target.select()}/>:null}
+              </div>
               <button
                 className="primary-button"
                 style={{ background: usarGradiente ? 'var(--catalog-gradient)' : corPrincipal }}
